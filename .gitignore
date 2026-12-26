@@ -1,0 +1,7 @@
+node_modules/
+dist/
+site/
+.venv/
+.hookproof/
+*.log
+.DS_Store

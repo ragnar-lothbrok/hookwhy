@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="%CSP%">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Find out why a webhook signature does not match. Stripe, GitHub, Shopify, Razorpay, Slack and generic HMAC. Runs in your browser and sends nothing.">
+<title>hookproof: why does this webhook signature not match?</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23123c4a'/%3E%3Cpath d='M8 11h16M8 21h16M20 6 12 26' stroke='%23ffd166' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>%STYLE%</style>
+</head>
+<body>
+<header class="top">
+  <p class="brand"><span aria-hidden="true">≠</span> hookproof</p>
+  <a href="https://github.com/ragnar-lothbrok/hookproof" rel="noreferrer">Source and command line tool</a>
+</header>
+
+<main>
+  <section class="intro">
+    <h1>Why does this webhook signature not match?</h1>
+    <p>Paste what your code received. If the signature fails, hookproof tries the usual mistakes one by one and names the one that reproduces it.</p>
+    <div class="examples" role="group" aria-label="Load an example">
+      <span>Try a broken one:</span>
+      <button type="button" data-example="json">Parsed JSON</button>
+      <button type="button" data-example="secret">Newline in secret</button>
+      <button type="button" data-example="computed">Hex, not base64</button>
+      <button type="button" data-example="wrong">Wrong secret</button>
+    </div>
+  </section>
+
+  <div class="work">
+    <section class="inputs" aria-label="Request">
+      <fieldset class="providers">
+        <legend>Who sent it</legend>
+        <div id="schemes"></div>
+      </fieldset>
+
+      <div id="generic" class="grid" hidden>
+        <label>Hash <select id="algorithm"><option value="sha256">SHA-256</option><option value="sha1">SHA-1</option><option value="sha384">SHA-384</option><option value="sha512">SHA-512</option></select></label>
+        <label>Written as <select id="encoding"><option value="hex">hex</option><option value="base64">base64</option></select></label>
+        <label>Text before the digest <input id="prefix" type="text" placeholder="sha256=" autocomplete="off" spellcheck="false"></label>
+        <label>What is signed <input id="template" type="text" value="{body}" autocomplete="off" spellcheck="false"></label>
+      </div>
+
+      <div class="field">
+        <div class="row"><label for="secret">Secret</label><button type="button" class="link" id="reveal" aria-pressed="false">Show</button></div>
+        <textarea id="secret" class="masked" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true"></textarea>
+        <p class="help" id="secret-help"></p>
+      </div>
+
+      <div class="field">
+        <label for="signature" id="signature-label">Signature header</label>
+        <textarea id="signature" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+      </div>
+
+      <div class="field" id="timestamp-field" hidden>
+        <label for="timestamp" id="timestamp-label">Timestamp header</label>
+        <input id="timestamp" type="text" inputmode="numeric" autocomplete="off" spellcheck="false">
+      </div>
+
+      <div class="field">
+        <div class="row">
+          <label for="body">Raw body</label>
+          <select id="body-kind" aria-label="How the body is given"><option value="text">as text</option><option value="base64">as base64</option><option value="file">from a file</option></select>
+        </div>
+        <textarea id="body" rows="9" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        <input id="file" type="file" aria-label="Body file" hidden>
+        <p class="help" id="body-help"></p>
+      </div>
+
+      <details>
+        <summary>My code calculated a different signature</summary>
+        <div class="field">
+          <label for="computed">What your code calculated</label>
+          <textarea id="computed" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+          <p class="help">With the true raw body and secret above, this finds the mistake inside your code.</p>
+        </div>
+      </details>
+
+      <button type="button" id="go">Find the cause</button>
+    </section>
+
+    <p id="status" class="hidden-text" role="status"></p>
+    <section class="result" aria-label="Result" id="result"></section>
+  </div>
+
+  <section class="privacy">
+    <h2>What happens to your secret</h2>
+    <p>It stays in this page's memory and is cleared when you leave. It is not stored and not put in the address. The page's security policy blocks requests from its code, so you can also save this page and use it offline. Still, prefer a test secret when you have one.</p>
+  </section>
+</main>
+<script>%SCRIPT%</script>
+</body>
+</html>
