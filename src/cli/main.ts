@@ -28,6 +28,7 @@ verify
   --tolerance SECONDS    allowed age of the timestamp
   --now SECONDS          pretend this is the current time
   --fix FRAMEWORK        also print working code: ${Object.keys(FRAMEWORKS).join(", ")}
+  --dir DIR              where the captures are (default .hookwhy)
   --full                 print all signed bytes
   --json                 print the result as JSON
 
@@ -35,11 +36,13 @@ listen
   --port N               default 4400
   --dir DIR              where to save requests (default .hookwhy)
   --scheme NAME          with a secret, also check each request as it arrives
+  --tolerance SECONDS    allowed age of the timestamp
 
 replay NAME
   --to URL               where to send it
   --resign               sign again with the current time (needs a secret)
   --allow-remote         allow an address that is not on this computer
+  --scheme NAME          for --resign, when the headers do not show it
   --dir DIR              where the captures are (default .hookwhy)
 
 fix
@@ -56,7 +59,12 @@ generic scheme
   --template TEXT        what is signed, such as "{timestamp}.{body}"
   --signature-header NAME   --timestamp-header NAME
 
-Exit code: 0 match, 1 no match or outside the time window, 2 wrong usage.
+Exit code of verify
+  0  the signature matches
+  1  it does not match, or the timestamp is outside the allowed window
+  2  wrong usage, or a file that cannot be read
+  3  cannot check: the signature is missing or cannot be read
+replay exits with 0 for a 2xx answer, 1 for any other answer, 2 if it could not send.
 `;
 
 const text = { type: "string" } as const;
@@ -151,7 +159,7 @@ async function main(argv: string[]): Promise<number> {
       if (code) console.log(`\nWorking code for ${FRAMEWORKS[framework]}:\n\n${code.code}`);
       else if (report.status !== "valid") console.log(`Working code: hookwhy fix --scheme ${chosen.id} --framework express`);
     }
-    return report.status === "valid" ? 0 : 1;
+    return report.status === "valid" ? 0 : report.status === "cannot-check" ? 3 : 1;
   }
 
   if (command === "fix") {

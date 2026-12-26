@@ -77,6 +77,134 @@ hookwhy fix --scheme stripe --framework express
 
 Frameworks: Express, Fastify, Next.js route handlers, AWS Lambda (Node), Flask, Django, FastAPI.
 
+### Check a sender that is not listed
+
+Describe the scheme with `--scheme generic`. In this example a made-up sender signs `{timestamp}.{body}` with HMAC-SHA512, writes it as base64 after `sha512=`, and sends the time in its own header. The body file has gained a newline, so the check fails:
+
+```bash
+echo '{"order":42}' > order.json
+
+hookwhy verify --scheme generic --secret example-shared-secret \
+  --body-file order.json \
+  --signature-header X-Acme-Signature --timestamp-header X-Acme-Time \
+  --algorithm sha512 --encoding base64 --prefix "sha512=" \
+  --template "{timestamp}.{body}" --tolerance 300 --now 1700000060 \
+  -H "X-Acme-Time: 1700000000" \
+  -H "X-Acme-Signature: sha512=5axyTU1pzPjCOy39xo+FTOOhV0bfqPvbGW3PV2IEPK1X5UQL6/6nJNL9yMh6oOXGyjsyogTcAVmDwF2YfANdfQ=="
+```
+
+hookwhy answers `Reproduced with: the trailing newline removed`. `--now` is there only because the example is old; leave it out for a live request.
+
+## Options
+
+Run `hookwhy --help` for the same list.
+
+### verify
+
+| Option | Meaning |
+| --- | --- |
+| `--body-file FILE` | The raw body. Use `-` for standard input. |
+| `--capture NAME` | A saved request in place of `--body-file` and the headers: an id, a file, or `latest`. |
+| `-H`, `--header "Name: value"` | A request header. Repeat it as needed. |
+| `--signature TEXT` | The signature header value, in place of `--header`. Add `--scheme`, because there is no header name to go by. |
+| `--timestamp TEXT` | The timestamp header value (Slack, generic). For Stripe, the timestamp your code used, if it is not the one in the header. |
+| `--computed TEXT` | The signature your own code calculated. |
+| `--scheme NAME` | `stripe`, `github`, `shopify`, `razorpay`, `slack` or `generic`. Found from the headers when left out, except for `generic`. |
+| `--tolerance SECONDS` | Allowed age of the timestamp. The default is 300 for Stripe and Slack, and no limit for generic. |
+| `--now SECONDS` | Check as if this were the current time, in Unix seconds. Useful for old requests. |
+| `--fix FRAMEWORK` | Also print working code. Takes the same names as `hookwhy fix --framework`. |
+| `--full` | Print all signed bytes. Long bodies are cut at 600 bytes otherwise. |
+| `--json` | Print the result as JSON. |
+| `--dir DIR` | Where the captures are. The default is `.hookwhy`. |
+
+With `--json`, `status` is `valid`, `outside-tolerance`, `explained`, `unexplained` or `cannot-check`. The causes are in `explanation.causes`, and bytes are given as `{"base64": "..."}`. The secret is not printed.
+
+### listen
+
+| Option | Meaning |
+| --- | --- |
+| `--port N` | The default is 4400. `0` picks a free port. |
+| `--dir DIR` | Where to save requests. The default is `.hookwhy`. |
+| `--scheme NAME` | Also check each request as it arrives. Needs a secret. |
+| `--tolerance SECONDS` | Allowed age of the timestamp for that check. |
+
+### replay NAME
+
+| Option | Meaning |
+| --- | --- |
+| `--to URL` | Where to send the request. Redirects are not followed. |
+| `--resign` | Sign again with the current time. Needs a secret. |
+| `--scheme NAME` | For `--resign`, when the headers do not show the provider. |
+| `--allow-remote` | Allow an address that is not on this computer. |
+| `--dir DIR` | Where the captures are. The default is `.hookwhy`. |
+
+### fix
+
+| Option | Meaning |
+| --- | --- |
+| `--scheme NAME` | The scheme to write code for. |
+| `--framework NAME` | `express`, `fastify`, `next`, `lambda`, `flask`, `django` or `fastapi`. |
+
+### The secret
+
+Give it in one of these ways to `verify`, `listen --scheme` and `replay --resign`.
+
+| Option | Meaning |
+| --- | --- |
+| `--secret-env NAME` | Read it from an environment variable. |
+| `--secret-file FILE` | Read it from a file, byte for byte, so a newline at the end counts. |
+| `--secret TEXT` | Give it directly. It ends up in your shell history, so use it for tests only. |
+
+### Generic scheme
+
+These apply wherever `--scheme generic` is used.
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `--algorithm NAME` | `sha1`, `sha256`, `sha384` or `sha512` | `sha256` |
+| `--encoding NAME` | `hex` or `base64` | `hex` |
+| `--prefix TEXT` | Text in front of the digest, such as `sha256=` | none |
+| `--template TEXT` | What is signed. Must contain `{body}` once, and may contain `{timestamp}`. | `{body}` |
+| `--signature-header NAME` | The header that carries the signature | `X-Signature` |
+| `--timestamp-header NAME` | The header that carries the timestamp | none |
+
+`--help` and `--version` work on their own.
+
+## Exit codes
+
+| Code | `verify` | `replay` |
+| --- | --- | --- |
+| 0 | The signature matches | The server answered with a 2xx status |
+| 1 | It does not match, or the timestamp is outside the allowed window | The server gave another status |
+| 2 | Wrong usage, or a file that cannot be read | Wrong usage, a refused address, or no connection |
+| 3 | Cannot check: the signature is missing or cannot be read | not used |
+
+## Use it from code
+
+The search is also available as a JavaScript module with types. It is not on npm, so install it from GitHub:
+
+```bash
+npm install github:ragnar-lothbrok/hookwhy
+```
+
+```js
+import { explain, utf8 } from "hookwhy";
+
+const report = await explain({
+  scheme: "github",
+  secret: "It's a Secret to Everybody",
+  body: utf8("Hello, World!\n"), // a Uint8Array with the raw bytes
+  headers: {
+    "X-Hub-Signature-256": "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17",
+  },
+});
+
+console.log(report.status); // "explained"
+console.log(report.explanation.causes[0].change); // "the trailing newline removed"
+```
+
+`explain` takes the same inputs as `verify`: `scheme`, `secret`, `body`, `headers`, `signature`, `timestamp`, `computed`, `now`, `toleranceSeconds`, and `generic` with the settings above. `snippet`, `sign`, `detectScheme` and `resolveScheme` are exported as well. This is version 0.1, so names may still change. Use it in tests and debugging tools, not to accept requests in production.
+
 ## Supported schemes
 
 | Scheme | Header | What is signed | Written as | Docs |
@@ -123,7 +251,17 @@ npm install
 npm test
 ```
 
-The tests use the published examples from GitHub's and Slack's docs, Razorpay's Node library and the HMAC RFCs. Stripe and Shopify do not publish a full example with a secret, so those are tested with signatures made separately with `node:crypto`. Every scheme is run against the body, secret and coding mistakes above. The printed code is run inside each framework; the Python ones are skipped unless Flask, Django and FastAPI (with httpx) are installed.
+The tests use the published examples from GitHub's and Slack's docs, Razorpay's Node library and the HMAC RFCs. Stripe and Shopify do not publish a full example with a secret, so those are tested with signatures made separately with `node:crypto`. Every scheme is run against the body, secret and coding mistakes above. The printed code is run for every framework.
+
+The three Python framework tests need Flask, Django and FastAPI. They are skipped when those are not installed, and the summary shows them as skipped. To run them too:
+
+```bash
+python3 -m venv .venv
+.venv/bin/pip install flask django fastapi httpx
+npm test
+```
+
+GitHub Actions installs them and runs everything on Node 22 and 24 for each push.
 
 To add a scheme, start with `src/core/schemes.ts`.
 

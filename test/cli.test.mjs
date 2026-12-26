@@ -45,6 +45,12 @@ test("verify: match, mismatch and wrong usage have their own exit codes", async 
   assert.match(wrong.out, /no known cause reproduces/);
   assert.doesNotMatch(wrong.out, /Reproduced with/);
 
+  for (const extra of [["--scheme", "github"], ["-H", "X-Hub-Signature-256: sha256=abc"]]) {
+    const unclear = await run([...base, ...extra], { env });
+    assert.equal(unclear.code, 3);
+    assert.match(unclear.out, /CANNOT CHECK/);
+  }
+  assert.equal((await run([...base, "--body-file", "no-such-file", "--scheme", "github"], { env })).code, 2);
   assert.equal((await run(["verify"])).code, 2);
   assert.equal((await run(["verify", "--nonsense"])).code, 2);
   assert.equal((await run([...base, "--scheme", "constructor"], { env })).code, 2);
