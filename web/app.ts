@@ -109,22 +109,25 @@ const verdict = (tone: string, heading: string, text: string) => el("div", { cla
 function show(report: Report, given: Bytes): void {
   const out: Node[] = [];
   const count = report.explanation?.causes.length ?? 0;
-  if (report.status === "valid") out.push(verdict("good", "The signature matches", "The secret and body are the ones the sender used."));
+  const own = report.computed;
+  const right = report.status === "valid" || report.status === "outside-tolerance";
+  const inCode = report.status === "valid" && own?.status === "explained";
+  if (inCode) out.push(verdict("bad", "The request is fine. The mistake is in your code.", "The sender's signature matches this secret and body. Your code's signature is reproduced with the change below."));
+  else if (report.status === "valid") out.push(verdict("good", "The signature matches", "The secret and body are the ones the sender used."));
   else if (report.status === "outside-tolerance") out.push(verdict("bad", "The digest matches, but the time does not", "Code that checks the timestamp will reject this request."));
   else if (report.status === "explained") out.push(verdict("bad", count === 1 ? "Found the cause" : `Found ${count} causes together`, "With the changes below, the signature is reproduced exactly."));
   else if (report.status === "unexplained") out.push(verdict("bad", "No known cause reproduces it", `Tried ${report.tried.combinations.toLocaleString("en")} combinations. None gives this signature.`));
   else out.push(verdict("", "Cannot check the signature", report.problem ?? ""));
 
-  if (report.explanation) out.push(...explanation(report.explanation, given));
+  if (inCode) out.push(...explanation(own!.explanation!, given));
+  else if (report.explanation) out.push(...explanation(report.explanation, given));
   if (report.notes.length) out.push(el("h3", { text: "Notes" }), list(report.notes));
   if (report.remaining.length) out.push(el("h3", { text: "What is left" }), list(report.remaining));
   if (!report.explanation && report.expected)
     out.push(el("h3", { text: "What should be signed for your input" }), pre(report.expected.signedBytes), el("p", { class: "muted", text: `This gives ${report.expected.signature}` }));
 
-  const own = report.computed;
-  if (own) {
+  if (own && !inCode) {
     out.push(el("h3", { text: "The signature your code calculated" }));
-    const right = report.status === "valid" || report.status === "outside-tolerance";
     if (own.status === "unreadable") out.push(el("p", { text: "It cannot be read as a hex or base64 digest." }));
     else if (own.status === "unexplained") out.push(el("p", { text: "No known mistake reproduces it from this secret and body." }));
     else if (own.status === "same")
