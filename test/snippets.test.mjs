@@ -8,7 +8,7 @@ import { FRAMEWORKS, resolveScheme, snippet } from "../dist/core/index.js";
 import { headersFor, SCHEMES, SECRETS } from "./helpers.mjs";
 
 // Runs the printed code as it is, inside the real frameworks.
-const dir = new URL("../node_modules/.cache/hookproof-test/", import.meta.url);
+const dir = new URL("../node_modules/.cache/hookwhy-test/", import.meta.url);
 await rm(dir, { recursive: true, force: true });
 await mkdir(dir, { recursive: true });
 after(() => rm(dir, { recursive: true, force: true }));

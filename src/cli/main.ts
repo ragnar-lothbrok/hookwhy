@@ -9,12 +9,12 @@ import { listen } from "./listen.js";
 import { printReport } from "./print.js";
 import { replay } from "./replay.js";
 
-const HELP = `hookproof: find out why a webhook signature does not match
+const HELP = `hookwhy: find out why a webhook signature does not match
 
-  hookproof verify   check a signature and name the cause when it fails
-  hookproof listen   save webhooks that arrive on 127.0.0.1
-  hookproof replay   send a saved webhook to a local address
-  hookproof fix      print working code for a framework
+  hookwhy verify   check a signature and name the cause when it fails
+  hookwhy listen   save webhooks that arrive on 127.0.0.1
+  hookwhy replay   send a saved webhook to a local address
+  hookwhy fix      print working code for a framework
 
 verify
   --scheme NAME          ${Object.keys(SCHEMES).join(", ")}
@@ -33,14 +33,14 @@ verify
 
 listen
   --port N               default 4400
-  --dir DIR              where to save requests (default .hookproof)
+  --dir DIR              where to save requests (default .hookwhy)
   --scheme NAME          with a secret, also check each request as it arrives
 
 replay NAME
   --to URL               where to send it
   --resign               sign again with the current time (needs a secret)
   --allow-remote         allow an address that is not on this computer
-  --dir DIR              where the captures are (default .hookproof)
+  --dir DIR              where the captures are (default .hookwhy)
 
 fix
   --scheme NAME --framework NAME
@@ -86,7 +86,7 @@ async function main(argv: string[]): Promise<number> {
     return command || o.help ? 0 : 2;
   }
 
-  const dir = o.dir ?? ".hookproof";
+  const dir = o.dir ?? ".hookwhy";
   const generic: GenericOptions = {
     algorithm: oneOf("--algorithm", o.algorithm, ["sha1", "sha256", "sha384", "sha512"] as const),
     encoding: oneOf("--encoding", o.encoding, ["hex", "base64"] as const),
@@ -149,7 +149,7 @@ async function main(argv: string[]): Promise<number> {
     } else {
       console.log(printReport(report, input, o.full ?? false));
       if (code) console.log(`\nWorking code for ${FRAMEWORKS[framework]}:\n\n${code.code}`);
-      else if (report.status !== "valid") console.log(`Working code: hookproof fix --scheme ${chosen.id} --framework express`);
+      else if (report.status !== "valid") console.log(`Working code: hookwhy fix --scheme ${chosen.id} --framework express`);
     }
     return report.status === "valid" ? 0 : 1;
   }
@@ -231,7 +231,7 @@ main(process.argv.slice(2)).then(
   },
   (error: Error & { code?: string }) => {
     console.error(error.message);
-    if (error instanceof Usage || error.code?.startsWith("ERR_PARSE_ARGS")) console.error(`Run "hookproof --help" to see the options.`);
+    if (error instanceof Usage || error.code?.startsWith("ERR_PARSE_ARGS")) console.error(`Run "hookwhy --help" to see the options.`);
     process.exitCode = 2;
   },
 );

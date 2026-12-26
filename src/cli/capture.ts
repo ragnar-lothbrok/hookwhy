@@ -29,7 +29,7 @@ export async function loadCapture(dir: string, name: string): Promise<Capture> {
   let file = name;
   if (name === "latest") {
     const files = (await readdir(dir).catch(() => [])).filter((f) => /^\d{8}T\d{6}Z-[0-9a-f]{6}\.json$/.test(f)).sort();
-    if (!files.length) throw new Error(`There are no captures in ${dir}. Run "hookproof listen" first.`);
+    if (!files.length) throw new Error(`There are no captures in ${dir}. Run "hookwhy listen" first.`);
     // Ids only have whole seconds, so compare the full time for the newest ones.
     const last = files.at(-1)!.slice(0, 16);
     const newest = await Promise.all(files.filter((f) => f.startsWith(last)).map((f) => read(join(dir, f))));
@@ -47,7 +47,7 @@ async function read(file: string): Promise<Capture> {
     throw new Error(`Cannot read the capture ${file}: ${(error as Error).message}`);
   }
   if (value?.version !== 1 || !Array.isArray(value.headers) || typeof value.bodyBase64 !== "string")
-    throw new Error(`${file} is not a hookproof capture.`);
+    throw new Error(`${file} is not a hookwhy capture.`);
   return value;
 }
 

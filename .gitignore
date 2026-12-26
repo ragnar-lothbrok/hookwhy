@@ -2,6 +2,6 @@ node_modules/
 dist/
 site/
 .venv/
-.hookproof/
+.hookwhy/
 *.log
 .DS_Store

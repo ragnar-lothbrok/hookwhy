@@ -6,20 +6,20 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="description" content="Find out why a webhook signature does not match. Stripe, GitHub, Shopify, Razorpay, Slack and generic HMAC. Runs in your browser and sends nothing.">
-<title>hookproof: why does this webhook signature not match?</title>
+<title>hookwhy: why does this webhook signature not match?</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23123c4a'/%3E%3Cpath d='M8 11h16M8 21h16M20 6 12 26' stroke='%23ffd166' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>%STYLE%</style>
 </head>
 <body>
 <header class="top">
-  <p class="brand"><span aria-hidden="true">≠</span> hookproof</p>
-  <a href="https://github.com/ragnar-lothbrok/hookproof" rel="noreferrer">Source and command line tool</a>
+  <p class="brand"><span aria-hidden="true">≠</span> hookwhy</p>
+  <a href="https://github.com/ragnar-lothbrok/hookwhy" rel="noreferrer">Source and command line tool</a>
 </header>
 
 <main>
   <section class="intro">
     <h1>Why does this webhook signature not match?</h1>
-    <p>Paste what your code received. If the signature fails, hookproof tries the usual mistakes one by one and names the one that reproduces it.</p>
+    <p>Paste a request whose signature failed. hookwhy tries the usual mistakes one by one and names the one that reproduces it.</p>
     <div class="examples" role="group" aria-label="Load an example">
       <span>Try a broken one:</span>
       <button type="button" data-example="json">Parsed JSON</button>
@@ -84,6 +84,11 @@
     <p id="status" class="hidden-text" role="status"></p>
     <section class="result" aria-label="Result" id="result"></section>
   </div>
+
+  <section class="privacy">
+    <h2>For debugging, not for production</h2>
+    <p>To verify webhooks in your running app, use your provider's library or <a href="https://github.com/avzamelek/hookproof" rel="noreferrer">hookproof</a>, a separate project that checks many providers with one API.</p>
+  </section>
 
   <section class="privacy">
     <h2>What happens to your secret</h2>

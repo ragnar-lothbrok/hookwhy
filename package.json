@@ -1,5 +1,5 @@
 {
-  "name": "hookproof",
+  "name": "hookwhy",
   "version": "0.1.0",
   "private": true,
   "description": "Explains why a webhook signature does not match.",
@@ -7,15 +7,15 @@
   "author": "Raghunandan Gupta",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ragnar-lothbrok/hookproof.git"
+    "url": "git+https://github.com/ragnar-lothbrok/hookwhy.git"
   },
-  "homepage": "https://ragnar-lothbrok.github.io/hookproof/",
+  "homepage": "https://ragnar-lothbrok.github.io/hookwhy/",
   "type": "module",
   "engines": {
     "node": ">=22"
   },
   "bin": {
-    "hookproof": "dist/cli/main.js"
+    "hookwhy": "dist/cli/main.js"
   },
   "exports": {
     ".": {

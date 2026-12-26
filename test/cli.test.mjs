@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import { headersFor, SECRETS } from "./helpers.mjs";
 
 const MAIN = new URL("../dist/cli/main.js", import.meta.url).pathname;
-const dir = await mkdtemp(join(tmpdir(), "hookproof-"));
+const dir = await mkdtemp(join(tmpdir(), "hookwhy-"));
 after(() => rm(dir, { recursive: true, force: true }));
 
 const start = (args, env = {}) => spawn(process.execPath, [MAIN, ...args], { cwd: dir, env: { ...process.env, ...env } });
@@ -94,8 +94,8 @@ test("listen saves exact bytes on 127.0.0.1, and replay sends them again", async
     assert.equal(await answer.text(), "captured\n");
     await until(/timestamp is outside the allowed window/i);
 
-    const [file] = await readdir(join(dir, ".hookproof"));
-    const path = join(dir, ".hookproof", file);
+    const [file] = await readdir(join(dir, ".hookwhy"));
+    const path = join(dir, ".hookwhy", file);
     assert.equal((await stat(path)).mode & 0o777, 0o600);
     const capture = JSON.parse(await readFile(path, "utf8"));
     assert.deepEqual(Buffer.from(capture.bodyBase64, "base64"), body);

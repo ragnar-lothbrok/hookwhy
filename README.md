@@ -1,13 +1,13 @@
-# hookproof
+# hookwhy
 
 Find out **why** a webhook signature does not match.
 
-Webhook libraries tell you that a signature is wrong and stop there. hookproof takes the request you received, tries the usual mistakes, and names the one that reproduces the signature. It also shows the exact bytes that were signed.
+Start with a request whose signature already failed. hookwhy tries the known causes one by one and names the one that reproduces the signature: parsed JSON, a lost newline, hex instead of base64, a stray space in the secret, and more. It also shows the exact bytes that were signed, and it can save a real webhook on your machine and send it again.
 
-**[Try it in your browser](https://ragnar-lothbrok.github.io/hookproof/)**. Your secret stays in the page.
+**[Try it in your browser](https://ragnar-lothbrok.github.io/hookwhy/)**. Your secret stays in the page.
 
 ```
-$ hookproof verify --body-file body.json --secret-env STRIPE_WEBHOOK_SECRET \
+$ hookwhy verify --body-file body.json --secret-env STRIPE_WEBHOOK_SECRET \
     -H "Stripe-Signature: $HEADER"
 
 Stripe: NO MATCH as given. Found what reproduces the signature:
@@ -24,23 +24,25 @@ First difference from the body you gave, at byte 1:
 
 If nothing reproduces the signature, it says so and lists what is left to check, such as a wrong secret. It never names a cause it has not reproduced.
 
+## For debugging, not for production
+
+hookwhy is a debugging tool. To verify webhooks in your running app, use your provider's own library, or [hookproof](https://github.com/avzamelek/hookproof), an MIT library by another author that checks many providers with one API and returns an error code when it rejects a request. A changed body and a wrong secret both come back as an invalid signature there, which is the right answer for a verifier. hookwhy is for the next question: what changed?
+
 ## Quick start
 
 You need Node 22 or later. The tool is not on npm, so install it from this repository:
 
 ```bash
-git clone https://github.com/ragnar-lothbrok/hookproof.git
-cd hookproof
+git clone https://github.com/ragnar-lothbrok/hookwhy.git
+cd hookwhy
 npm install
 npm link
 ```
 
-> The npm package called `hookproof` is a different project, by another author, for verifying webhooks in code. `npm install hookproof` does not install this tool.
-
 Check a request:
 
 ```bash
-hookproof verify --body-file body.json --secret-env GITHUB_WEBHOOK_SECRET \
+hookwhy verify --body-file body.json --secret-env GITHUB_WEBHOOK_SECRET \
   -H "X-Hub-Signature-256: sha256=..."
 ```
 
@@ -48,29 +50,29 @@ The provider is worked out from the header name. Use `--scheme` to set it yourse
 
 ### The secret is right, but my code still rejects it
 
-Give the signature your code calculated. hookproof then looks for the mistake in your code:
+Give the signature your code calculated. hookwhy then looks for the mistake in your code:
 
 ```bash
-hookproof verify --body-file body.json --secret-env SHOPIFY_CLIENT_SECRET \
+hookwhy verify --body-file body.json --secret-env SHOPIFY_CLIENT_SECRET \
   -H "X-Shopify-Hmac-Sha256: ..." --computed "$WHAT_MY_CODE_GOT"
 ```
 
 ### Catch a real request and send it again
 
 ```bash
-hookproof listen --port 4400
-hookproof replay latest --to http://localhost:3000/webhook
-hookproof verify --capture latest --secret-env SLACK_SIGNING_SECRET
+hookwhy listen --port 4400
+hookwhy replay latest --to http://localhost:3000/webhook
+hookwhy verify --capture latest --secret-env SLACK_SIGNING_SECRET
 ```
 
-`listen` accepts connections on 127.0.0.1 only. To get a provider's requests there, use a tunnel or the provider's own forwarding tool. Each request is saved in `.hookproof/` with its exact body and headers, in a file only you can read. Webhooks can hold personal data, so keep that folder out of git.
+`listen` accepts connections on 127.0.0.1 only. To get a provider's requests there, use a tunnel or the provider's own forwarding tool. Each request is saved in `.hookwhy/` with its exact body and headers, in a file only you can read. Webhooks can hold personal data, so keep that folder out of git.
 
 `replay` sends the same bytes and headers. It refuses any address that is not on your computer unless you add `--allow-remote`. Stripe and Slack signatures are too old after five minutes; `--resign` signs the request again with the current time.
 
 ### Get code that works
 
 ```bash
-hookproof fix --scheme stripe --framework express
+hookwhy fix --scheme stripe --framework express
 ```
 
 Frameworks: Express, Fastify, Next.js route handlers, AWS Lambda (Node), Flask, Django, FastAPI.
@@ -105,7 +107,7 @@ It looks for one cause first, then two together. How the signature is written an
 - When two changes give the same bytes, it shows one and lists the other.
 - For bodies over 1 MB it looks for one cause only.
 - Schemes that use public keys, such as Discord or PayPal, are not supported.
-- Stripe may add `secret` and `payload` entries to its header. They are not signed, so hookproof uses them as hints only.
+- Stripe may add `secret` and `payload` entries to its header. They are not signed, so hookwhy uses them as hints only.
 - Pasting a body into the web page turns CRLF into LF. Use a file or base64 when exact bytes matter.
 
 ## Privacy
@@ -127,4 +129,4 @@ To add a scheme, start with `src/core/schemes.ts`.
 
 ## Licence
 
-[MIT](LICENSE). hookproof is not affiliated with any of the providers named here.
+[MIT](LICENSE). hookwhy is not affiliated with any of the providers named here.
