@@ -2,7 +2,7 @@
 
 Find out **why** a webhook signature does not match.
 
-Start with a request whose signature already failed. hookwhy tries the known causes one by one and names the one that reproduces the signature: parsed JSON, a lost newline, hex instead of base64, a stray space in the secret, and more. It also shows the exact bytes that were signed, and it can save a real webhook on your machine and send it again.
+hookwhy is a debugging tool for developers who receive webhooks. You give it a request whose signature check already failed. It tries the known causes one by one and names the one that reproduces the signature: parsed JSON, a lost newline, hex instead of base64, a stray space in the secret, and more.
 
 **[Try it in your browser](https://ragnar-lothbrok.github.io/hookwhy/)**. Your secret stays in the page.
 
@@ -24,13 +24,26 @@ First difference from the body you gave, at byte 1:
 
 If nothing reproduces the signature, it says so and lists what is left to check, such as a wrong secret. It never names a cause it has not reproduced.
 
+## What it does
+
+- **Names the cause.** It covers changes to the body, the secret, the way the signature is written and the timestamp. The full list is under [Causes it can find](#causes-it-can-find).
+- **Shows the signed bytes.** You see the exact bytes that reproduce the signature, with invisible characters spelled out, and the first byte where your body differs.
+- **Checks your own code.** Give it the signature your code calculated and it looks for the mistake in that calculation.
+- **Prints working code** for Express, Fastify, Next.js, AWS Lambda, Flask, Django and FastAPI.
+- **Saves and replays real requests.** `listen` stores webhooks that arrive on 127.0.0.1 with their exact bytes, and `replay` sends one to your local app again.
+- **Works in three ways:** a [web page](https://ragnar-lothbrok.github.io/hookwhy/), a command line tool, and a [JavaScript module](#use-it-from-code).
+
+Reference pages for the command line, the file formats and the module are in [`docs/`](docs/). They are published next to the web page, at https://ragnar-lothbrok.github.io/hookwhy/docs/.
+
 ## For debugging, not for production
 
 hookwhy is a debugging tool. To verify webhooks in your running app, use your provider's own library, or [hookproof](https://github.com/avzamelek/hookproof), an MIT library by another author that checks many providers with one API and returns an error code when it rejects a request. A changed body and a wrong secret both come back as an invalid signature there, which is the right answer for a verifier. hookwhy is for the next question: what changed?
 
 ## Quick start
 
-You need Node 22 or later. The tool is not on npm, so install it from this repository:
+Requirements: Node 22 or later, and git. Nothing else is needed to use the tool. Python 3 is needed only for three of the tests.
+
+The tool is not on npm, so install it from this repository:
 
 ```bash
 git clone https://github.com/ragnar-lothbrok/hookwhy.git
@@ -238,6 +251,18 @@ It looks for one cause first, then two together. How the signature is written an
 - Stripe may add `secret` and `payload` entries to its header. They are not signed, so hookwhy uses them as hints only.
 - Pasting a body into the web page turns CRLF into LF. Use a file or base64 when exact bytes matter.
 
+## What is real and what is a stand-in
+
+- hookwhy does not talk to any provider. It has no accounts, keys or network calls of its own.
+- The signature rules come from each provider's public docs, linked in the table above. The tests use the examples those docs publish, where they exist.
+- Stripe and Shopify publish no complete example with a secret, so their tests use signatures made locally in the way their docs describe. Nothing has been checked against live deliveries from any provider.
+- `replay --resign` and the examples on the web page sign requests locally with the secret you give. That is the same calculation the provider does, but it is not the provider signing.
+- The printed framework code is run inside the real frameworks in the tests. It is a starting point for your handler, not a maintained library.
+
+## Configuration
+
+There is no configuration file and no environment variable that hookwhy reads on its own. Everything is an option on the command line; `--secret-env` names the variable to read the secret from. Captures go to `.hookwhy/` in the current folder unless you pass `--dir`.
+
 ## Privacy
 
 The web page is one HTML file with its script and style inside. Its content security policy allows only that script and blocks requests made by code. The secret is not stored or put in the address, and the fields are cleared when you leave. You can save the page and use it offline. GitHub Pages hosts it, so GitHub sees the page visit itself.
@@ -263,7 +288,21 @@ npm test
 
 GitHub Actions installs them and runs everything on Node 22 and 24 for each push.
 
-To add a scheme, start with `src/core/schemes.ts`.
+`npm test` builds the tool and the page, then runs every test. To run one file: `npm run build && npm run build:web && node --test test/causes.test.mjs`.
+
+### Project layout
+
+| Path | What is in it |
+| --- | --- |
+| `src/core/` | The search: schemes, the changes it tries, the report, the framework code. No runtime dependencies. |
+| `src/cli/` | The command line tool: options, the local listener, capture files, replay. |
+| `web/` | Source of the web page. `npm run build:web` turns it into one file, `site/index.html`. |
+| `docs/` | The reference pages. Plain HTML and CSS, copied to `site/docs/` by the build. |
+| `scripts/build-web.mjs` | Builds `site/`. |
+| `test/` | Tests, run with Node's own test runner. |
+| `.github/workflows/ci.yml` | Runs the tests on each push, then publishes `site/` to GitHub Pages. |
+
+To add a scheme, start with `src/core/schemes.ts`. [CONTRIBUTING.md](CONTRIBUTING.md) has the steps and the rules for changes.
 
 ## Licence
 

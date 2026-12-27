@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Every hookwhy command, option and exit code.">
+<title>Command line · hookwhy docs</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<p class="brand"><span aria-hidden="true">≠</span> hookwhy docs</p>
+<nav aria-label="Pages"><a href="index.html">Overview</a><a href="cli.html" aria-current="page">Command line</a><a href="formats.html">File and output formats</a><a href="library.html">JavaScript module</a></nav>
+</header>
+<main>
+
+<h1>Command line reference</h1>
+<p class="lead">Four commands: <code>verify</code>, <code>listen</code>, <code>replay</code> and <code>fix</code>. <code>hookwhy --help</code> prints the same options.</p>
+
+<h2 id="verify">hookwhy verify</h2>
+<p>Checks a signature and names the cause when it fails. Give the body with <code>--body-file</code> or a saved request with <code>--capture</code>, and a secret.</p>
+<pre><code>hookwhy verify --body-file body.json --secret-env GITHUB_WEBHOOK_SECRET \
+  -H &quot;X-Hub-Signature-256: sha256=...&quot;</code></pre>
+<div class="table"><table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--body-file FILE</code></td><td>The raw body. Use <code>-</code> for standard input.</td></tr><tr><td><code>--capture NAME</code></td><td>A saved request in place of the body file and headers: an id, a file, or <code>latest</code>.</td></tr><tr><td><code>-H, --header &quot;Name: value&quot;</code></td><td>A request header. Repeat it as needed.</td></tr><tr><td><code>--signature TEXT</code></td><td>The signature header value, in place of a header. Add <code>--scheme</code> as well.</td></tr><tr><td><code>--timestamp TEXT</code></td><td>The timestamp header value (Slack, generic). For Stripe, the timestamp your code used.</td></tr><tr><td><code>--computed TEXT</code></td><td>The signature your own code calculated. The tool then looks for the mistake in your code.</td></tr><tr><td><code>--scheme NAME</code></td><td><code>stripe</code>, <code>github</code>, <code>shopify</code>, <code>razorpay</code>, <code>slack</code> or <code>generic</code>. Found from the headers when left out, except for generic.</td></tr><tr><td><code>--tolerance SECONDS</code></td><td>Allowed age of the timestamp. Default 300 for Stripe and Slack, no limit for generic.</td></tr><tr><td><code>--now SECONDS</code></td><td>Check as if this were the current time, in Unix seconds.</td></tr><tr><td><code>--fix FRAMEWORK</code></td><td>Also print working code for a framework.</td></tr><tr><td><code>--full</code></td><td>Print all signed bytes. Long bodies are cut at 600 bytes otherwise.</td></tr><tr><td><code>--json</code></td><td>Print the result as JSON. See <a href="formats.html#report">the report format</a>.</td></tr><tr><td><code>--dir DIR</code></td><td>Where the captures are. Default <code>.hookwhy</code>.</td></tr></tbody></table></div>
+
+<h2 id="listen">hookwhy listen</h2>
+<p>Saves every request that arrives on 127.0.0.1, with its exact body and headers, and answers <code>200</code>. It does not accept connections from other machines; there is no option to change that. To receive a provider's requests, point a tunnel or the provider's forwarding tool at the port.</p>
+<pre><code>hookwhy listen --port 4400</code></pre>
+<div class="table"><table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--port N</code></td><td>Default 4400. <code>0</code> picks a free port.</td></tr><tr><td><code>--dir DIR</code></td><td>Where to save requests. Default <code>.hookwhy</code>.</td></tr><tr><td><code>--scheme NAME</code></td><td>Also check each request as it arrives. Needs a secret.</td></tr><tr><td><code>--tolerance SECONDS</code></td><td>Allowed age of the timestamp for that check.</td></tr></tbody></table></div>
+<p>Bodies up to 25 MB are accepted. Saved requests can hold personal data, so keep the folder out of version control.</p>
+
+<h2 id="replay">hookwhy replay NAME</h2>
+<p>Sends a saved request again with the same bytes and headers. <code>NAME</code> is an id, a file, or <code>latest</code>.</p>
+<pre><code>hookwhy replay latest --to http://localhost:3000/webhook</code></pre>
+<div class="table"><table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--to URL</code></td><td>Where to send the request. Redirects are not followed.</td></tr><tr><td><code>--resign</code></td><td>Sign again with the current time, for schemes that reject old timestamps. Needs a secret.</td></tr><tr><td><code>--scheme NAME</code></td><td>For <code>--resign</code>, when the headers do not show the provider.</td></tr><tr><td><code>--allow-remote</code></td><td>Allow an address that is not on this computer. Without it, only loopback addresses are accepted, and the address a name resolves to is checked too.</td></tr><tr><td><code>--dir DIR</code></td><td>Where the captures are. Default <code>.hookwhy</code>.</td></tr></tbody></table></div>
+
+<h2 id="fix">hookwhy fix</h2>
+<p>Prints a complete, working signature check.</p>
+<pre><code>hookwhy fix --scheme stripe --framework express</code></pre>
+<div class="table"><table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--scheme NAME</code></td><td>The scheme to write code for.</td></tr><tr><td><code>--framework NAME</code></td><td><code>express</code>, <code>fastify</code>, <code>next</code>, <code>lambda</code>, <code>flask</code>, <code>django</code> or <code>fastapi</code>.</td></tr></tbody></table></div>
+
+<h2 id="secret">The secret</h2>
+<p>Used by <code>verify</code>, <code>listen --scheme</code> and <code>replay --resign</code>. Give it in one way only.</p>
+<div class="table"><table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--secret-env NAME</code></td><td>Read it from an environment variable.</td></tr><tr><td><code>--secret-file FILE</code></td><td>Read it from a file, byte for byte. A newline at the end counts.</td></tr><tr><td><code>--secret TEXT</code></td><td>Give it directly. It ends up in your shell history, so use it for tests only.</td></tr></tbody></table></div>
+
+<h2 id="generic">Generic scheme</h2>
+<p>With <code>--scheme generic</code> you describe the scheme yourself.</p>
+<div class="table"><table><thead><tr><th>Option</th><th>Meaning</th><th>Default</th></tr></thead><tbody><tr><td><code>--algorithm NAME</code></td><td><code>sha1</code>, <code>sha256</code>, <code>sha384</code> or <code>sha512</code></td><td><code>sha256</code></td></tr><tr><td><code>--encoding NAME</code></td><td><code>hex</code> or <code>base64</code></td><td><code>hex</code></td></tr><tr><td><code>--prefix TEXT</code></td><td>Text in front of the digest, such as <code>sha256=</code></td><td>none</td></tr><tr><td><code>--template TEXT</code></td><td>What is signed. Must contain <code>{body}</code> once, and may contain <code>{timestamp}</code>.</td><td><code>{body}</code></td></tr><tr><td><code>--signature-header NAME</code></td><td>The header that carries the signature</td><td><code>X-Signature</code></td></tr><tr><td><code>--timestamp-header NAME</code></td><td>The header that carries the timestamp</td><td>none</td></tr></tbody></table></div>
+<pre><code>hookwhy verify --scheme generic --secret-env ACME_SECRET --body-file order.json \
+  --signature-header X-Acme-Signature --timestamp-header X-Acme-Time \
+  --algorithm sha512 --encoding base64 --prefix &quot;sha512=&quot; \
+  --template &quot;{timestamp}.{body}&quot; --tolerance 300 \
+  -H &quot;X-Acme-Time: 1700000000&quot; -H &quot;X-Acme-Signature: sha512=...&quot;</code></pre>
+
+<h2 id="other">Other</h2>
+<div class="table"><table><thead><tr><th>Option</th><th>Meaning</th></tr></thead><tbody><tr><td><code>--help</code></td><td>Print the option list.</td></tr><tr><td><code>--version</code></td><td>Print the version.</td></tr></tbody></table></div>
+
+<h2 id="exit">Exit codes</h2>
+<div class="table"><table><thead><tr><th>Code</th><th>verify</th><th>replay</th></tr></thead><tbody><tr><td>0</td><td>The signature matches</td><td>The server answered with a 2xx status</td></tr><tr><td>1</td><td>It does not match, or the timestamp is outside the allowed window</td><td>The server gave another status</td></tr><tr><td>2</td><td>Wrong usage, or a file that cannot be read</td><td>Wrong usage, a refused address, or no connection</td></tr><tr><td>3</td><td>Cannot check: the signature is missing or cannot be read</td><td>not used</td></tr></tbody></table></div>
+
+</main>
+<footer>
+<p>hookwhy is MIT licensed and not affiliated with any provider named here. <a href="../">Open the web tool</a> · <a href="https://github.com/ragnar-lothbrok/hookwhy">Source on GitHub</a></p>
+</footer>
+</body>
+</html>

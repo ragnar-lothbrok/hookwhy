@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="What hookwhy is, who it is for and how its parts fit together.">
+<title>Overview · hookwhy docs</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<p class="brand"><span aria-hidden="true">≠</span> hookwhy docs</p>
+<nav aria-label="Pages"><a href="index.html" aria-current="page">Overview</a><a href="cli.html">Command line</a><a href="formats.html">File and output formats</a><a href="library.html">JavaScript module</a></nav>
+</header>
+<main>
+
+<h1>Find out why a webhook signature does not match</h1>
+<p class="lead">hookwhy is a debugging tool for developers who receive webhooks. You give it a request whose signature check failed. It tries the known mistakes one by one and names the one that reproduces the signature exactly.</p>
+<p>It never names a cause it has not reproduced. If nothing fits, it says so and lists what is left to check.</p>
+
+<h2>Who it is for</h2>
+<ul>
+<li>Developers wiring up a webhook endpoint who get "invalid signature" and cannot see why.</li>
+<li>Support and platform engineers who are handed a failing request and need to say which side changed it.</li>
+<li>Anyone who wants to save a real webhook locally and send it to their app again while fixing a handler.</li>
+</ul>
+<p class="note">It is not a library for accepting webhooks in production. Use your provider's own library for that, or <a href="https://github.com/avzamelek/hookproof">hookproof</a>, a separate project by another author.</p>
+
+<h2>Main features</h2>
+<ul class="cards">
+<li><strong>Names the cause</strong>Re-serialised JSON, newline and CRLF changes, character set changes, hex and base64 mix-ups, a stray space or prefix in the secret, the wrong header part, a wrong or expired timestamp.</li>
+<li><strong>Shows the signed bytes</strong>The exact bytes that reproduce the signature, with invisible characters spelled out, and the first byte where your body differs.</li>
+<li><strong>Checks your own code</strong>Give the signature your code calculated and it looks for the mistake in that calculation.</li>
+<li><strong>Prints working code</strong>A correct check for Express, Fastify, Next.js, AWS Lambda, Flask, Django and FastAPI.</li>
+<li><strong>Capture and replay</strong>Save real requests on 127.0.0.1 with exact bytes, and send them to a local address again.</li>
+<li><strong>Private by design</strong>The <a href="../">web tool</a> is one file that makes no requests. The secret is never stored or put in the address.</li>
+</ul>
+
+<h2>Supported schemes</h2>
+<div class="table"><table><thead><tr><th>Scheme</th><th>Signature header</th><th>What is signed</th><th>Written as</th></tr></thead><tbody><tr><td>Stripe</td><td><code>Stripe-Signature</code></td><td><code>{timestamp}.{body}</code></td><td>hex, after <code>v1=</code></td></tr><tr><td>GitHub</td><td><code>X-Hub-Signature-256</code></td><td><code>{body}</code></td><td>hex, after <code>sha256=</code></td></tr><tr><td>Shopify</td><td><code>X-Shopify-Hmac-Sha256</code> or <code>Shopify-Hmac-Sha256</code></td><td><code>{body}</code></td><td>base64</td></tr><tr><td>Razorpay</td><td><code>X-Razorpay-Signature</code></td><td><code>{body}</code></td><td>hex</td></tr><tr><td>Slack</td><td><code>X-Slack-Signature</code> with <code>X-Slack-Request-Timestamp</code></td><td><code>v0:{timestamp}:{body}</code></td><td>hex, after <code>v0=</code></td></tr><tr><td>Generic HMAC</td><td>you choose (default <code>X-Signature</code>)</td><td>you choose</td><td>hex or base64</td></tr></tbody></table></div>
+<p>All named providers use HMAC-SHA256. The generic scheme also takes SHA-1, SHA-384 and SHA-512.</p>
+
+<h2>How the parts fit</h2>
+<ol class="flow">
+<li><strong>Input</strong><br>Secret, raw body, headers. From the web page, the command line, or a saved capture.</li>
+<li><strong>Core</strong><br>Reads the signature, then tries changes to the body, secret, message and timestamp.</li>
+<li><strong>Match</strong><br>A change counts only if its HMAC equals the signature byte for byte.</li>
+<li><strong>Report</strong><br>The causes, the signed bytes, a fix, and code for your framework.</li>
+</ol>
+<p>The core is one TypeScript module with no runtime dependencies. It uses Web Crypto, so the same code runs in the browser page and in Node. The <a href="cli.html">command line tool</a> adds file handling, the local listener and replay. The <a href="library.html">module</a> can be imported directly.</p>
+
+<h2>Try it</h2>
+<p>Open the <a href="../">web tool</a> and press one of the "Try a broken one" buttons, or install the command line tool:</p>
+<pre><code>git clone https://github.com/ragnar-lothbrok/hookwhy.git
+cd hookwhy
+npm install
+npm link
+hookwhy --help</code></pre>
+<p>You need Node 22 or later. The tool is not on npm.</p>
+
+<h2>Limits</h2>
+<ul>
+<li>It cannot tell a wrong secret from a body changed in an unknown way. It lists both.</li>
+<li>Some changes cannot be undone: reordered keys, <code>1.0</code> turned into <code>1</code>, missing data.</li>
+<li>It finds one cause, or two together. Bodies over 1 MB get one cause only.</li>
+<li>Schemes that use public keys are not supported.</li>
+<li>It has been tested with published examples and locally made signatures, not with live deliveries from the providers.</li>
+</ul>
+
+</main>
+<footer>
+<p>hookwhy is MIT licensed and not affiliated with any provider named here. <a href="../">Open the web tool</a> · <a href="https://github.com/ragnar-lothbrok/hookwhy">Source on GitHub</a></p>
+</footer>
+</body>
+</html>

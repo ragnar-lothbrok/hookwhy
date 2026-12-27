@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="Use the hookwhy search from JavaScript or TypeScript.">
+<title>JavaScript module · hookwhy docs</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<p class="brand"><span aria-hidden="true">≠</span> hookwhy docs</p>
+<nav aria-label="Pages"><a href="index.html">Overview</a><a href="cli.html">Command line</a><a href="formats.html">File and output formats</a><a href="library.html" aria-current="page">JavaScript module</a></nav>
+</header>
+<main>
+
+<h1>JavaScript module</h1>
+<p class="lead">The search that the command line and the web page use is also a module with TypeScript types. It needs Web Crypto, which Node 22 and current browsers have.</p>
+<p>It is not on npm. Install it from GitHub:</p>
+<pre><code>npm install github:ragnar-lothbrok/hookwhy</code></pre>
+<p class="note">This is version 0.1, so names may still change. Use it in tests and debugging tools, not to accept requests in production.</p>
+
+<h2 id="explain">explain(input)</h2>
+<p>Returns a promise of a report. The report has the same fields as the <a href="formats.html#report">JSON report</a>, with bytes as <code>Uint8Array</code> and <code>scheme</code> as the full scheme object.</p>
+<pre><code>import { explain, utf8 } from &quot;hookwhy&quot;;
+
+const report = await explain({
+  scheme: &quot;github&quot;,
+  secret: &quot;It&#x27;s a Secret to Everybody&quot;,
+  body: utf8(&quot;Hello, World!\n&quot;),
+  headers: {
+    &quot;X-Hub-Signature-256&quot;: &quot;sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17&quot;,
+  },
+});
+
+report.status;                        // &quot;explained&quot;
+report.explanation.causes[0].change;  // &quot;the trailing newline removed&quot;</code></pre>
+<div class="table"><table><thead><tr><th>Input</th><th>Type</th><th>Meaning</th></tr></thead><tbody><tr><td><code>scheme</code></td><td>string</td><td><code>stripe</code>, <code>github</code>, <code>shopify</code>, <code>razorpay</code>, <code>slack</code> or <code>generic</code>. Required.</td></tr><tr><td><code>secret</code></td><td>string</td><td>The secret as your code has it. Required.</td></tr><tr><td><code>body</code></td><td>Uint8Array</td><td>The raw body bytes. Required.</td></tr><tr><td><code>headers</code></td><td>object</td><td>Request headers. The signature and timestamp are found by name.</td></tr><tr><td><code>signature</code></td><td>string</td><td>The signature header value, when not given in <code>headers</code>.</td></tr><tr><td><code>timestamp</code></td><td>string</td><td>The timestamp header value, or the one your code used.</td></tr><tr><td><code>computed</code></td><td>string</td><td>The signature your own code calculated.</td></tr><tr><td><code>now</code></td><td>number</td><td>Unix seconds. Defaults to the clock.</td></tr><tr><td><code>toleranceSeconds</code></td><td>number</td><td>Allowed age of the timestamp.</td></tr><tr><td><code>generic</code></td><td>object</td><td>For the generic scheme: <code>algorithm</code>, <code>encoding</code>, <code>prefix</code>, <code>template</code>, <code>signatureHeader</code>, <code>timestampHeader</code>, <code>toleranceSeconds</code>.</td></tr></tbody></table></div>
+
+<h2 id="others">Other exports</h2>
+<div class="table"><table><thead><tr><th>Export</th><th>What it does</th></tr></thead><tbody><tr><td><code>SCHEMES</code></td><td>The built-in schemes, by id: header names, template, algorithm, encoding, prefix, docs links.</td></tr><tr><td><code>resolveScheme(id, generic?)</code></td><td>Returns a scheme object. For <code>generic</code> it applies your settings and checks the template.</td></tr><tr><td><code>detectScheme(headers)</code></td><td>Picks a scheme id from the header names, or returns <code>undefined</code>.</td></tr><tr><td><code>snippet(scheme, framework)</code></td><td>Returns <code>{ language, code }</code> with a working check for the framework.</td></tr><tr><td><code>FRAMEWORKS</code></td><td>The framework ids and their display names.</td></tr><tr><td><code>sign(scheme, secret, body, now?)</code></td><td>Makes the headers a sender would send. For replaying and for tests; it is not a provider's own signer.</td></tr><tr><td><code>duration(seconds)</code></td><td>Writes a number of seconds as words, such as <code>3 days</code>.</td></tr><tr><td><code>utf8(text)</code></td><td>Text to bytes.</td></tr><tr><td><code>visible(bytes, limit?)</code></td><td>Bytes as text with invisible characters spelled out, such as <code>\n</code>.</td></tr><tr><td><code>toHex</code>, <code>fromHex</code>, <code>toBase64</code>, <code>fromBase64</code></td><td>Strict conversions. The <code>from</code> ones return <code>undefined</code> for bad input.</td></tr></tbody></table></div>
+<p>Types exported: <code>VerifyInput</code>, <code>Report</code>, <code>Explanation</code>, <code>Cause</code>, <code>CauseId</code>, <code>Status</code>, <code>Scheme</code>, <code>SchemeId</code>, <code>GenericOptions</code>, <code>Encoding</code>, <code>Algorithm</code>, <code>Framework</code>.</p>
+
+</main>
+<footer>
+<p>hookwhy is MIT licensed and not affiliated with any provider named here. <a href="../">Open the web tool</a> · <a href="https://github.com/ragnar-lothbrok/hookwhy">Source on GitHub</a></p>
+</footer>
+</body>
+</html>

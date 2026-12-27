@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="The capture file, the JSON report and the list of causes.">
+<title>File and output formats · hookwhy docs</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+<p class="brand"><span aria-hidden="true">≠</span> hookwhy docs</p>
+<nav aria-label="Pages"><a href="index.html">Overview</a><a href="cli.html">Command line</a><a href="formats.html" aria-current="page">File and output formats</a><a href="library.html">JavaScript module</a></nav>
+</header>
+<main>
+
+<h1>File and output formats</h1>
+<p class="lead">hookwhy has no server and no HTTP API. These are the formats it reads and writes.</p>
+
+<h2 id="capture">Capture file</h2>
+<p><code>hookwhy listen</code> writes one JSON file per request into <code>.hookwhy/</code>, readable by your user only. The file name is the id plus <code>.json</code>.</p>
+<pre><code>{
+  &quot;version&quot;: 1,
+  &quot;id&quot;: &quot;20270105T101500Z-3fa9c1&quot;,
+  &quot;receivedAt&quot;: &quot;2027-01-05T10:15:00.123Z&quot;,
+  &quot;method&quot;: &quot;POST&quot;,
+  &quot;path&quot;: &quot;/hook?source=example&quot;,
+  &quot;headers&quot;: [
+    [&quot;Content-Type&quot;, &quot;application/json&quot;],
+    [&quot;X-Hub-Signature-256&quot;, &quot;sha256=...&quot;]
+  ],
+  &quot;bodyBase64&quot;: &quot;eyJoZWxsbyI6IndvcmxkIn0K&quot;
+}</code></pre>
+<div class="table"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody><tr><td><code>version</code></td><td>Always <code>1</code>.</td></tr><tr><td><code>id</code></td><td>UTC time to the second and six random hex digits.</td></tr><tr><td><code>receivedAt</code></td><td>ISO 8601 time with milliseconds.</td></tr><tr><td><code>method</code></td><td>The HTTP method.</td></tr><tr><td><code>path</code></td><td>The request path with its query string.</td></tr><tr><td><code>headers</code></td><td>Name and value pairs in the order and letter case they arrived.</td></tr><tr><td><code>bodyBase64</code></td><td>The body as base64, so every byte survives.</td></tr></tbody></table></div>
+
+<h2 id="report">JSON report</h2>
+<p><code>hookwhy verify --json</code> prints one object. Bytes are written as <code>{"base64": "..."}</code>. The secret is never printed.</p>
+<pre><code>{
+  &quot;status&quot;: &quot;explained&quot;,
+  &quot;scheme&quot;: &quot;github&quot;,
+  &quot;explanation&quot;: {
+    &quot;causes&quot;: [
+      {
+        &quot;id&quot;: &quot;newline&quot;,
+        &quot;title&quot;: &quot;Line endings or whitespace at the edges changed&quot;,
+        &quot;change&quot;: &quot;the trailing newline removed&quot;,
+        &quot;meaning&quot;: &quot;The sender signed a body with different newlines or edge whitespace. ...&quot;,
+        &quot;fix&quot;: &quot;Hash the body as bytes. ...&quot;,
+        &quot;sameAs&quot;: []
+      }
+    ],
+    &quot;signedBytes&quot;: { &quot;base64&quot;: &quot;SGVsbG8sIFdvcmxkIQ==&quot; },
+    &quot;signedBody&quot;: { &quot;base64&quot;: &quot;SGVsbG8sIFdvcmxkIQ==&quot; },
+    &quot;secretChanged&quot;: false,
+    &quot;bodyDiffersAt&quot;: 13
+  },
+  &quot;expected&quot;: {
+    &quot;signedBytes&quot;: { &quot;base64&quot;: &quot;SGVsbG8sIFdvcmxkIQo=&quot; },
+    &quot;signature&quot;: &quot;sha256=8fde2e97...&quot;
+  },
+  &quot;notes&quot;: [],
+  &quot;remaining&quot;: [],
+  &quot;tried&quot;: { &quot;combinations&quot;: 38, &quot;kinds&quot;: [&quot;...&quot;] }
+}</code></pre>
+<div class="table"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody><tr><td><code>status</code></td><td>One of the values below.</td></tr><tr><td><code>scheme</code></td><td>The scheme that was used.</td></tr><tr><td><code>explanation</code></td><td>Present when a signature was reproduced. <code>causes</code> is empty for a plain match. <code>signedBytes</code> is what was signed, <code>signedBody</code> the body part of it, <code>bodyDiffersAt</code> the first byte that differs from your body, <code>secretChanged</code> whether the key differs from your secret.</td></tr><tr><td><code>expected</code></td><td>What the documented scheme signs for your input, and the signature that gives.</td></tr><tr><td><code>notes</code></td><td>Things seen in the input, such as a secret that looks like an API key. Hints, not causes.</td></tr><tr><td><code>remaining</code></td><td>What is left to check when nothing reproduced the signature.</td></tr><tr><td><code>tried</code></td><td>How many combinations were tried, and which kinds of cause.</td></tr><tr><td><code>computed</code></td><td>Only with <code>--computed</code>. <code>status</code> is <code>same</code>, <code>explained</code>, <code>unexplained</code> or <code>unreadable</code>, with its own <code>explanation</code>.</td></tr><tr><td><code>problem</code></td><td>Why the signature cannot be checked, when <code>status</code> is <code>cannot-check</code>.</td></tr><tr><td><code>fix</code></td><td>Only with <code>--fix</code>: <code>language</code> and <code>code</code>.</td></tr></tbody></table></div>
+
+<h3>Status values</h3>
+<div class="table"><table><thead><tr><th>Status</th><th>Meaning</th><th>Exit code</th></tr></thead><tbody><tr><td><code>valid</code></td><td>The signature matches.</td><td>0</td></tr><tr><td><code>outside-tolerance</code></td><td>The digest matches, but the timestamp is too old or too new.</td><td>1</td></tr><tr><td><code>explained</code></td><td>It does not match as given, and a cause was reproduced.</td><td>1</td></tr><tr><td><code>unexplained</code></td><td>It does not match, and no known cause reproduces it.</td><td>1</td></tr><tr><td><code>cannot-check</code></td><td>The signature is missing or cannot be read.</td><td>3</td></tr></tbody></table></div>
+
+<h2 id="causes">Causes</h2>
+<p>Each cause has a stable <code>id</code>.</p>
+<div class="table"><table><thead><tr><th>id</th><th>Meaning</th></tr></thead><tbody><tr><td><code>json-reserialised</code></td><td>The JSON body was parsed and written out again</td></tr><tr><td><code>newline</code></td><td>Line endings or whitespace at the edges changed</td></tr><tr><td><code>charset</code></td><td>The body's character set changed</td></tr><tr><td><code>body-encoding</code></td><td>The body was wrapped or unwrapped (base64, a JSON string)</td></tr><tr><td><code>body-lost</code></td><td>The body was empty or not text when it was hashed</td></tr><tr><td><code>form-reencoded</code></td><td>The form body was decoded or encoded again</td></tr><tr><td><code>secret-whitespace</code></td><td>The secret has extra or missing whitespace</td></tr><tr><td><code>secret-prefix</code></td><td>The start of the secret is wrong</td></tr><tr><td><code>secret-quotes</code></td><td>The secret has quotes around it, or lost them</td></tr><tr><td><code>secret-decoding</code></td><td>The secret was decoded or encoded first</td></tr><tr><td><code>secret-missing</code></td><td>The secret was empty when the signature was made</td></tr><tr><td><code>signature-encoding</code></td><td>Hex and base64 were mixed up</td></tr><tr><td><code>signature-part</code></td><td>The wrong part of the header was used</td></tr><tr><td><code>signature-case</code></td><td>The hex digits are in upper case</td></tr><tr><td><code>algorithm</code></td><td>A different hash algorithm was used</td></tr><tr><td><code>timestamp-value</code></td><td>The wrong timestamp was used</td></tr><tr><td><code>message-format</code></td><td>The signed message was put together differently</td></tr><tr><td><code>timestamp-expired</code></td><td>The timestamp is outside the allowed window</td></tr></tbody></table></div>
+
+</main>
+<footer>
+<p>hookwhy is MIT licensed and not affiliated with any provider named here. <a href="../">Open the web tool</a> · <a href="https://github.com/ragnar-lothbrok/hookwhy">Source on GitHub</a></p>
+</footer>
+</body>
+</html>

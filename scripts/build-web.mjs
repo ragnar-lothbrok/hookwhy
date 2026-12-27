@@ -1,7 +1,7 @@
 // Builds one self-contained HTML file. The security policy allows only this exact
 // script and style, by hash, so the page cannot load or send anything.
 import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { build } from "esbuild";
 
 const bundle = async (entry) => {
@@ -31,4 +31,7 @@ const html = (await readFile("web/index.html", "utf8"))
 await mkdir("site", { recursive: true });
 await writeFile("site/index.html", html);
 await writeFile("site/.nojekyll", "");
+// The reference pages are plain files. They are served next to the tool, under /docs/.
+await rm("site/docs", { recursive: true, force: true });
+await cp("docs", "site/docs", { recursive: true });
 console.log(`site/index.html ${(html.length / 1024).toFixed(1)} KB`);
