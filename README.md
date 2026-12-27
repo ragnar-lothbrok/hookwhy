@@ -24,6 +24,97 @@ First difference from the body you gave, at byte 1:
 
 If nothing reproduces the signature, it says so and lists what is left to check, such as a wrong secret. It never names a cause it has not reproduced.
 
+## Run it locally
+
+You need Node 22 or later, and git. Nothing else. Python 3 is needed only for three of the tests. The tool is not on npm, so it runs from its repository.
+
+1. Get the code.
+
+   ```bash
+   git clone https://github.com/ragnar-lothbrok/hookwhy.git
+   cd hookwhy
+   ```
+
+   You should see: A new folder named `hookwhy`.
+
+2. Install and build.
+
+   ```bash
+   npm install
+   ```
+
+   You should see: It ends with `found 0 vulnerabilities`. The tool is now built in `dist/`.
+
+3. Put the command on your path.
+
+   ```bash
+   npm link
+   hookwhy --version
+   ```
+
+   You should see: It prints `0.1.0`.
+
+4. Check a signature that is right. The secret and signature here are the example from GitHub's docs.
+
+   ```bash
+   printf 'Hello, World!' > body.txt
+   hookwhy verify --body-file body.txt --secret "It's a Secret to Everybody" \
+     -H "X-Hub-Signature-256: sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+   ```
+
+   You should see: `GitHub: MATCH. The signature is right for this secret and body.`
+
+5. Break it. `echo` adds a newline to the body, so the same signature no longer fits.
+
+   ```bash
+   echo 'Hello, World!' > body.txt
+   hookwhy verify --body-file body.txt --secret "It's a Secret to Everybody" \
+     -H "X-Hub-Signature-256: sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+   ```
+
+   You should see: `GitHub: NO MATCH as given.` and then `Reproduced with: the trailing newline removed`.
+
+6. Open the web page from your own machine.
+
+   ```bash
+   npm run serve
+   ```
+
+   You should see: `Page: http://127.0.0.1:4410/` and `Docs: http://127.0.0.1:4410/docs/`. Open the first address and press "Parsed JSON". Press Ctrl+C to stop.
+
+7. Catch a request. Start the listener in one terminal.
+
+   ```bash
+   hookwhy listen --port 4400
+   ```
+
+   You should see: `Listening on http://127.0.0.1:4400`.
+
+8. Send it a request from a second terminal.
+
+   ```bash
+   curl -X POST http://127.0.0.1:4400/hook -d '{"hello":"world"}'
+   ```
+
+   You should see: curl prints `captured`. The listener prints a line with `POST /hook  17 bytes` and saves the request in `.hookwhy/`. Press Ctrl+C in the first terminal to stop it.
+
+**Run the tests**
+
+```bash
+npm test
+```
+
+It ends with `fail 0`. Three tests are shown as skipped unless Flask, Django and FastAPI are installed; [CONTRIBUTING.md](CONTRIBUTING.md) says how to run those.
+
+**Stop and clean up**
+
+Nothing keeps running in the background. `listen` and `serve` stop with Ctrl+C. To remove the example files and the `hookwhy` command:
+
+```bash
+rm -r body.txt .hookwhy
+npm unlink -g hookwhy
+```
+
 ## What it does
 
 - **Names the cause.** It covers changes to the body, the secret, the way the signature is written and the timestamp. The full list is under [Causes it can find](#causes-it-can-find).
@@ -39,27 +130,9 @@ Reference pages for the command line, the file formats and the module are in [`d
 
 hookwhy is a debugging tool. To verify webhooks in your running app, use your provider's own library, or [hookproof](https://github.com/avzamelek/hookproof), an MIT library by another author that checks many providers with one API and returns an error code when it rejects a request. A changed body and a wrong secret both come back as an invalid signature there, which is the right answer for a verifier. hookwhy is for the next question: what changed?
 
-## Quick start
+## More ways to use it
 
-Requirements: Node 22 or later, and git. Nothing else is needed to use the tool. Python 3 is needed only for three of the tests.
-
-The tool is not on npm, so install it from this repository:
-
-```bash
-git clone https://github.com/ragnar-lothbrok/hookwhy.git
-cd hookwhy
-npm install
-npm link
-```
-
-Check a request:
-
-```bash
-hookwhy verify --body-file body.json --secret-env GITHUB_WEBHOOK_SECRET \
-  -H "X-Hub-Signature-256: sha256=..."
-```
-
-The provider is worked out from the header name. Use `--scheme` to set it yourself.
+The provider is worked out from the header name. Use `--scheme` to set it yourself. Prefer `--secret-env` or `--secret-file` for real secrets.
 
 ### The secret is right, but my code still rejects it
 
@@ -288,7 +361,7 @@ npm test
 
 GitHub Actions installs them and runs everything on Node 22 and 24 for each push.
 
-`npm test` builds the tool and the page, then runs every test. To run one file: `npm run build && npm run build:web && node --test test/causes.test.mjs`.
+`npm test` builds the tool and the page, then runs every test. `npm run serve` builds the page and docs and serves them on 127.0.0.1. To run one file: `npm run build && npm run build:web && node --test test/causes.test.mjs`.
 
 ### Project layout
 
@@ -298,7 +371,7 @@ GitHub Actions installs them and runs everything on Node 22 and 24 for each push
 | `src/cli/` | The command line tool: options, the local listener, capture files, replay. |
 | `web/` | Source of the web page. `npm run build:web` turns it into one file, `site/index.html`. |
 | `docs/` | The reference pages. Plain HTML and CSS, copied to `site/docs/` by the build. |
-| `scripts/build-web.mjs` | Builds `site/`. |
+| `scripts/` | `build-web.mjs` builds `site/`. `serve-site.mjs` serves it on 127.0.0.1 for `npm run serve`. |
 | `test/` | Tests, run with Node's own test runner. |
 | `.github/workflows/ci.yml` | Runs the tests on each push, then publishes `site/` to GitHub Pages. |
 

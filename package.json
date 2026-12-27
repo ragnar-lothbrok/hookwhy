@@ -31,6 +31,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "build:web": "tsc -p tsconfig.web.json && node scripts/build-web.mjs",
+    "serve": "npm run build:web && node scripts/serve-site.mjs",
     "prepare": "npm run build",
     "test": "npm run build && npm run build:web && node --test test/*.test.mjs"
   },

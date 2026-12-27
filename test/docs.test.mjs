@@ -108,3 +108,44 @@ test("the module page names every export and its example works", () => {
   const cwd = new URL("..", import.meta.url).pathname;
   assert.equal(execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd, encoding: "utf8" }), "explained\nthe trailing newline removed\n");
 });
+
+test("README and docs give the same local set-up steps, and they work", async () => {
+  const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+  const section = readme.split("## Run it locally\n")[1].split(/\n## /)[0];
+  const page = html["index.html"].split('id="run-it-locally"')[1].split("<h2>")[0];
+  const fromReadme = [...section.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1].replace(/^ {3}/gm, "").trim());
+  const fromDocs = [...page.matchAll(/<pre><code>([\s\S]*?)<\/code><\/pre>/g)].map((m) => decode(m[1]).trim());
+  assert.ok(fromReadme.length >= 10);
+  assert.deepEqual(fromDocs, fromReadme);
+  assert.ok(readme.indexOf("## Run it locally") < readme.indexOf("## What it does"), "the steps are near the top");
+
+  // What the reader is told to expect is the same in both.
+  const plain = (t) => decode(t.replace(/<\/?code>/g, "`").replace(/<[^>]+>/g, ""));
+  const seen = (t) => [...t.matchAll(/You should see: (.*)/g)].map((m) => plain(m[1]));
+  assert.equal(seen(section).length, 8);
+  assert.deepEqual(seen(page), seen(section));
+
+  // Run the two verify steps as written and compare with what the guide promises.
+  const { mkdtemp, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { spawnSync } = await import("node:child_process");
+  const tmp = await mkdtemp(join(tmpdir(), "hookwhy-steps-"));
+  try {
+    const steps = fromReadme.filter((c) => c.includes("hookwhy verify"));
+    assert.equal(steps.length, 2);
+    const run = (c) => spawnSync("bash", ["-c", `hookwhy() { "${process.execPath}" "${MAIN}" "$@"; }\n${c}`], { cwd: tmp, encoding: "utf8" });
+    const [right, broken] = steps.map(run);
+    const promised = (line, out) => assert.ok(out.includes(line) && section.includes(line), line);
+    assert.equal(right.status, 0, right.stderr);
+    promised("GitHub: MATCH. The signature is right for this secret and body.", right.stdout);
+    assert.equal(broken.status, 1);
+    promised("GitHub: NO MATCH as given.", broken.stdout);
+    promised("Reproduced with: the trailing newline removed", broken.stdout);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
+  for (const [, script] of section.matchAll(/npm run ([a-z:]+)/g)) assert.ok(script in pkg.scripts, `npm run ${script}`);
+  assert.ok(section.includes(`\`${pkg.version}\``));
+});

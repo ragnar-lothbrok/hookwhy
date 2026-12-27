@@ -26,6 +26,7 @@ npm test
 | `npm test` | Builds the tool and the page, then runs every test. |
 | `npm run build` | Compiles and type checks `src/`. |
 | `npm run build:web` | Type checks the page and writes `site/`. |
+| `npm run serve` | Builds the page and docs and serves them at `http://127.0.0.1:4410/`. |
 | `node --test test/causes.test.mjs` | Runs one test file. Build first. |
 
 The test files:

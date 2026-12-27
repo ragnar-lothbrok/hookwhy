@@ -35,3 +35,6 @@ td:first-child,td:first-child code,td:last-child code{white-space:nowrap;overflo
 .flow li::before{counter-increment:step;content:counter(step);display:block;font:600 13px var(--mono);color:var(--soft)}
 .note{border-left:3px solid var(--deep);padding:2px 0 2px 14px;color:var(--soft)}
 footer{padding-block:32px 48px;color:var(--soft);font-size:14px}
+.steps{padding-left:22px}
+.steps li{margin-bottom:18px}
+.steps li::marker{font-weight:600}
