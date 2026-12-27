@@ -34,13 +34,16 @@
 <li><strong>Shows the signed bytes</strong>The exact bytes that reproduce the signature, with invisible characters spelled out, and the first byte where your body differs.</li>
 <li><strong>Checks your own code</strong>Give the signature your code calculated and it looks for the mistake in that calculation.</li>
 <li><strong>Prints working code</strong>A correct check for Express, Fastify, Next.js, AWS Lambda, Flask, Django and FastAPI.</li>
-<li><strong>Capture and replay</strong>Save real requests on 127.0.0.1 with exact bytes, and send them to a local address again.</li>
+<li><strong>Capture and replay</strong>Save real requests on 127.0.0.1 with exact bytes, list them, and send them to a local address again.</li>
+<li><strong>Tells two secrets apart</strong>After a secret is changed, give the old and the new one and it says which one signed the request.</li>
+<li><strong>Compares two bodies</strong>Every byte that differs between the sender's copy and yours, and the known change that explains it. No secret needed.</li>
 <li><strong>Private by design</strong>The <a href="../">web tool</a> is one file that makes no requests. The secret is never stored or put in the address.</li>
 </ul>
 
 <h2>Supported schemes</h2>
-<div class="table"><table><thead><tr><th>Scheme</th><th>Signature header</th><th>What is signed</th><th>Written as</th></tr></thead><tbody><tr><td>Stripe</td><td><code>Stripe-Signature</code></td><td><code>{timestamp}.{body}</code></td><td>hex, after <code>v1=</code></td></tr><tr><td>GitHub</td><td><code>X-Hub-Signature-256</code></td><td><code>{body}</code></td><td>hex, after <code>sha256=</code></td></tr><tr><td>Shopify</td><td><code>X-Shopify-Hmac-Sha256</code> or <code>Shopify-Hmac-Sha256</code></td><td><code>{body}</code></td><td>base64</td></tr><tr><td>Razorpay</td><td><code>X-Razorpay-Signature</code></td><td><code>{body}</code></td><td>hex</td></tr><tr><td>Slack</td><td><code>X-Slack-Signature</code> with <code>X-Slack-Request-Timestamp</code></td><td><code>v0:{timestamp}:{body}</code></td><td>hex, after <code>v0=</code></td></tr><tr><td>Generic HMAC</td><td>you choose (default <code>X-Signature</code>)</td><td>you choose</td><td>hex or base64</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Scheme</th><th>Signature header</th><th>What is signed</th><th>Written as</th></tr></thead><tbody><tr><td>Stripe</td><td><code>Stripe-Signature</code></td><td><code>{timestamp}.{body}</code></td><td>hex, after <code>v1=</code></td></tr><tr><td>GitHub</td><td><code>X-Hub-Signature-256</code></td><td><code>{body}</code></td><td>hex, after <code>sha256=</code></td></tr><tr><td>Shopify</td><td><code>X-Shopify-Hmac-Sha256</code> or <code>Shopify-Hmac-Sha256</code></td><td><code>{body}</code></td><td>base64</td></tr><tr><td>Razorpay</td><td><code>X-Razorpay-Signature</code></td><td><code>{body}</code></td><td>hex</td></tr><tr><td>Slack</td><td><code>X-Slack-Signature</code> with <code>X-Slack-Request-Timestamp</code></td><td><code>v0:{timestamp}:{body}</code></td><td>hex, after <code>v0=</code></td></tr><tr><td>Standard Webhooks</td><td><code>Webhook-Signature</code> with <code>Webhook-Id</code> and <code>Webhook-Timestamp</code></td><td><code>{id}.{timestamp}.{body}</code></td><td>base64, after <code>v1,</code></td></tr><tr><td>Svix</td><td><code>Svix-Signature</code> with <code>Svix-Id</code> and <code>Svix-Timestamp</code></td><td><code>{id}.{timestamp}.{body}</code></td><td>base64, after <code>v1,</code></td></tr><tr><td>Paddle</td><td><code>Paddle-Signature</code></td><td><code>{timestamp}:{body}</code></td><td>hex, after <code>h1=</code></td></tr><tr><td>Generic HMAC</td><td>you choose (default <code>X-Signature</code>)</td><td>you choose</td><td>hex or base64</td></tr></tbody></table></div>
 <p>All named providers use HMAC-SHA256. The generic scheme also takes SHA-1, SHA-384 and SHA-512.</p>
+<p>Standard Webhooks and Svix use a decoded key: the secret with <code>whsec_</code> removed and the rest decoded from base64. Use Standard Webhooks for any sender that follows that specification, including a GitLab webhook with a signing token. Timestamps may be 5 minutes old, or 5 seconds for Paddle, which is the limit its own libraries use.</p>
 
 <h2>How the parts fit</h2>
 <ol class="flow">
@@ -98,7 +101,9 @@ npm unlink -g hookwhy</code></pre>
 <li>It cannot tell a wrong secret from a body changed in an unknown way. It lists both.</li>
 <li>Some changes cannot be undone: reordered keys, <code>1.0</code> turned into <code>1</code>, missing data.</li>
 <li>It finds one cause, or two together. Bodies over 1 MB get one cause only.</li>
-<li>Schemes that use public keys are not supported.</li>
+<li>Schemes that use public keys are not supported. That includes the <code>v2a</code> entries of Standard Webhooks.</li>
+<li>Twilio is not supported. It signs the address and form fields, not the body bytes.</li>
+<li>The body comparison names a known change only when it gives exactly the other copy.</li>
 <li>It has been tested with published examples and locally made signatures, not with live deliveries from the providers.</li>
 </ul>
 

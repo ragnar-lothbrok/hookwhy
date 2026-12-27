@@ -1,9 +1,9 @@
-import { type Bytes, concat, equal, firstDifference, toBase64, toHex, utf8 } from "./bytes.js";
+import { type Bytes, concat, equal, firstDifference, toBase64, toHex } from "./bytes.js";
 import { Hmac, sha256 } from "./hmac.js";
 import { adviceFor } from "./advice.js";
 import { type GenericOptions, resolveScheme, type Scheme, type SchemeId } from "./schemes.js";
 import {
-  bodyVariants, type CauseId, type Change, type Direction, type Message, messageVariants, readSignature, secretVariants, type Target, type Variant,
+  bodyVariants, type CauseId, type Change, decodedKey, type Direction, keyFor, type Message, messageVariants, readSignature, secretVariants, type Target, type Variant,
 } from "./variants.js";
 
 export interface VerifyInput {
@@ -16,6 +16,10 @@ export interface VerifyInput {
   headers?: Record<string, string>;
   /** The timestamp header value, or the timestamp your code used. */
   timestamp?: string;
+  /** The message id header value, for schemes that sign it. */
+  id?: string;
+  /** Other secrets that may have signed the request, such as the one from before a change. Tried only when `secret` explains nothing. */
+  otherSecrets?: string[];
   /** The signature your own code calculated, if you have it. */
   computed?: string;
   /** Unix seconds. Defaults to the clock. */
@@ -41,6 +45,8 @@ export interface Explanation {
   signedBytes: Bytes;
   signedBody: Bytes;
   secretChanged: boolean;
+  /** Which secret reproduced the signature: 0 for `secret`, 1 for the first of `otherSecrets`, and so on. */
+  secretIndex: number;
   /** Offset of the first byte where the signed body differs from the body supplied. */
   bodyDiffersAt?: number;
 }
@@ -67,6 +73,7 @@ export interface Report {
 interface Parsed {
   targets: Target[];
   timestamp?: string;
+  id?: string;
   bodyHint?: string;
   secretHint?: string;
   problem?: string;
@@ -79,28 +86,48 @@ export async function explain(input: VerifyInput): Promise<Report> {
   const report: Report = { status: "cannot-check", scheme, notes: [], remaining: [], tried: { combinations: 0, kinds: [] } };
   const parsed = parse(scheme, input, headers);
   const timed = scheme.template.includes("{timestamp}");
+  const needsId = scheme.template.includes("{id}");
 
   if (input.secret === "") report.notes.push("The secret is empty. Check that the environment variable is set where your code runs.");
   noteSecret(scheme, input.secret, report.notes);
 
-  if (!timed || parsed.timestamp) {
-    const [message] = messageVariants(scheme, parsed.timestamp, input.body).standard;
+  if ((!timed || parsed.timestamp) && (!needsId || parsed.id)) {
+    const [message] = messageVariants(scheme, parsed.timestamp, input.body, undefined, parsed.id).standard;
     const signedBytes = concat(message!.before, input.body, message!.after);
-    const digest = await new Hmac(utf8(input.secret)).digest(scheme.algorithm, signedBytes);
+    const digest = await new Hmac(keyFor(scheme, input.secret)).digest(scheme.algorithm, signedBytes);
     report.expected = { signedBytes, signature: scheme.prefix + (scheme.encoding === "hex" ? toHex(digest) : toBase64(digest)) };
-  } else {
+  }
+  if (timed && !parsed.timestamp) {
+    const layout = scheme.layout;
     report.notes.push(
-      scheme.id === "stripe"
-        ? "There is no t= part in the signature header, so the timestamp is unknown. Paste the whole Stripe-Signature header."
+      layout?.kind === "pairs"
+        ? `There is no ${layout.timestamp}= part in the signature header, so the timestamp is unknown. Paste the whole ${scheme.signatureHeader} header.`
         : `There is no timestamp. ${scheme.name} signs it with the body, so it is needed to check the signature.`,
     );
   }
+  if (needsId && !parsed.id)
+    report.notes.push(`There is no message id. ${scheme.name} signs the ${scheme.idHeader ?? "id"} header with the body, so it is needed to check the signature.`);
 
-  const search = (targets: Target[], direction: Direction) => find(scheme, input, parsed.timestamp, targets, direction, report);
+  const secrets = [input.secret, ...(input.otherSecrets ?? [])];
+  const search = async (targets: Target[], direction: Direction) => {
+    for (const [index, secret] of secrets.entries()) {
+      const found = await find(scheme, input, secret, parsed, targets, direction, report);
+      if (!found) continue;
+      if (index) {
+        found.causes.unshift(toCause({ id: "secret-other", label: `other secret ${index} used as the key, not the main secret` }, [], direction, scheme));
+        found.secretChanged = true;
+        found.secretIndex = index;
+      }
+      return found;
+    }
+    return undefined;
+  };
 
   if (input.computed?.trim()) {
-    // In Stripe's header "v1=" is a label, not part of the value, so drop it quietly.
-    const text = scheme.id === "stripe" ? input.computed.trim().replace(/^v1=/, "") : input.computed;
+    // A label such as "v1=" or "v1," is not part of the value, so drop it quietly.
+    const label = scheme.layout?.kind === "pairs" ? `${scheme.layout.signature}=` : scheme.layout ? `${scheme.layout.version},` : "";
+    const trimmed = input.computed.trim();
+    const text = label && trimmed.startsWith(label) ? trimmed.slice(label.length) : input.computed;
     const targets = readSignature(text, scheme);
     if (!targets.length) report.computed = { status: "unreadable" };
     else {
@@ -133,7 +160,7 @@ export async function explain(input: VerifyInput): Promise<Report> {
   }
 
   await hints(report, input, parsed);
-  if (report.status === "unexplained") report.remaining = remaining(scheme);
+  if (report.status === "unexplained") report.remaining = remaining(scheme, secrets.length > 1);
   return report;
 }
 
@@ -157,25 +184,51 @@ function parse(scheme: Scheme, input: VerifyInput, headers: Record<string, strin
     }
   }
   const timestamp = input.timestamp?.trim() || (scheme.timestampHeader && headers[scheme.timestampHeader]?.trim()) || undefined;
-  if (!raw) return { targets: [], timestamp, problem: `No signature was given. ${scheme.name} sends it in the ${scheme.signatureHeader} header.` };
+  const id = input.id?.trim() || (scheme.idHeader && headers[scheme.idHeader]?.trim()) || undefined;
+  if (!raw) {
+    const plain = scheme.id === "standardwebhooks" && headers["x-gitlab-token"] !== undefined;
+    const problem = plain
+      ? "This request has GitLab's X-Gitlab-Token header and no webhook-signature header. That token is a plain value to compare with your own, not a signature, so there is nothing to work out here. Signatures are sent once the webhook has a signing token."
+      : `No signature was given. ${scheme.name} sends it in the ${scheme.signatureHeader} header.`;
+    return { targets: [], timestamp, id, problem };
+  }
 
-  if (scheme.id !== "stripe") {
+  const layout = scheme.layout;
+  if (layout?.kind === "list") {
+    const targets: Target[] = [];
+    const entries = raw.split(/\s+/).filter(Boolean);
+    const versions = entries.map((e) => /^([A-Za-z0-9]+),(.+)$/.exec(e));
+    for (const v of versions) if (v?.[1] === layout.version) targets.push(...readSignature(v[2]!, scheme));
+    if (!targets.length && versions.every((v) => !v))
+      targets.push(...readSignature(raw, scheme, [{ id: "signature-part", label: `only the digest given, without ${layout.version}, in front of it` }]));
+    if (targets.length) return { targets, timestamp, id };
+    const other = versions.find((v) => v && v[1] !== layout.version)?.[1];
+    const problem = other
+      ? `The header only has ${other} entries. Those are made with a private key, not a shared secret, so this tool cannot check them. It checks the ${layout.version} entries.`
+      : unreadable(raw, scheme);
+    return { targets, timestamp, id, problem };
+  }
+
+  if (layout?.kind !== "pairs") {
     // GitHub's old header is recognised by its sha1= prefix as well.
     if (scheme.id === "github" && !given.length && raw.startsWith("sha1=")) given.push(wrongHeader("x-hub-signature", scheme));
     const targets = given.length
       ? readSignature(raw.replace(/^sha1=/, ""), { ...scheme, prefix: "", algorithm: "sha1" }, given)
       : readSignature(raw, scheme);
-    return targets.length ? { targets, timestamp } : { targets, timestamp, problem: unreadable(raw, scheme) };
+    return targets.length ? { targets, timestamp, id } : { targets, timestamp, id, problem: unreadable(raw, scheme) };
   }
 
-  const parts = raw.split(",").map((p) => p.trim().split(/=(.*)/s));
+  const parts = raw.split(layout.separator).map((p) => p.trim().split(/=(.*)/s));
   const values = (name: string) => parts.filter((p) => p[0] === name && p[1]).map((p) => p[1]!);
   const targets: Target[] = [];
-  for (const v of values("v1")) targets.push(...readSignature(v, scheme));
-  for (const v of values("v0"))
-    targets.push(...readSignature(v, scheme, [{ id: "signature-part", label: "the v0 entry used, which Stripe says to ignore" }]));
-  if (!targets.length && !values("t").length) targets.push(...readSignature(raw, scheme, [{ id: "signature-part", label: "only the digest given, without the t= and v1= parts of the header" }]));
-  const result: Parsed = { targets, timestamp: values("t")[0] ?? timestamp, bodyHint: values("payload")[0], secretHint: values("secret")[0] };
+  for (const v of values(layout.signature)) targets.push(...readSignature(v, scheme));
+  if (scheme.id === "stripe")
+    for (const v of values("v0"))
+      targets.push(...readSignature(v, scheme, [{ id: "signature-part", label: "the v0 entry used, which Stripe says to ignore" }]));
+  if (!targets.length && !values(layout.timestamp).length)
+    targets.push(...readSignature(raw, scheme, [{ id: "signature-part", label: `only the digest given, without the ${layout.timestamp}= and ${layout.signature}= parts of the header` }]));
+  const result: Parsed = { targets, timestamp: values(layout.timestamp)[0] ?? timestamp, id };
+  if (scheme.id === "stripe") Object.assign(result, { bodyHint: values("payload")[0], secretHint: values("secret")[0] });
   if (!targets.length) result.problem = unreadable(raw, scheme);
   return result;
 }
@@ -186,7 +239,10 @@ const wrongHeader = (name: string, scheme: Scheme): Change => ({
 });
 
 function unreadable(raw: string, scheme: Scheme): string {
-  const wanted = scheme.id === "stripe" ? "t=<seconds>,v1=<64 hex characters>" : `${scheme.prefix}<${scheme.algorithm} digest in ${scheme.encoding}>`;
+  const digest = `<${scheme.algorithm} digest in ${scheme.encoding}>`;
+  const layout = scheme.layout;
+  const wanted =
+    layout?.kind === "pairs" ? `${layout.timestamp}=<seconds>${layout.separator}${layout.signature}=${digest}` : layout ? `${layout.version},${digest}` : `${scheme.prefix}${digest}`;
   return `This text (${raw.length} characters) cannot be read as a signature. It may be cut short or come from another header. ${scheme.name} should look like: ${wanted}`;
 }
 
@@ -198,11 +254,11 @@ interface Combination {
 
 /** Looks for the smallest set of changes that reproduces one of the targets. */
 async function find(
-  scheme: Scheme, input: VerifyInput, timestamp: string | undefined, targets: Target[], direction: Direction, report: Report,
+  scheme: Scheme, input: VerifyInput, secret: string, parsed: Parsed, targets: Target[], direction: Direction, report: Report,
 ): Promise<Explanation | undefined> {
-  const secrets = secretVariants(input.secret, direction);
+  const secrets = secretVariants(secret, direction, scheme);
   const bodies = bodyVariants(input.body, direction);
-  const { standard, window } = messageVariants(scheme, timestamp, input.body, input.timestamp?.trim());
+  const { standard, window } = messageVariants(scheme, parsed.timestamp, input.body, input.timestamp?.trim(), parsed.id);
   const hmacs = new Map(secrets.map((s) => [s, new Hmac(s.value)]));
   const algorithms = [...new Set(targets.map((t) => t.algorithm))];
   const kinds = new Set(report.tried.kinds);
@@ -248,6 +304,7 @@ async function find(
         signedBytes: bytes,
         signedBody: c.body.value,
         secretChanged: c.secret.changes.length > 0,
+        secretIndex: 0,
         bodyDiffersAt: firstDifference(c.body.value, input.body),
       };
     }
@@ -265,6 +322,9 @@ function noteSecret(scheme: Scheme, secret: string, notes: string[]): void {
   else if (scheme.id === "stripe" && s && !s.includes("whsec_")) notes.push("Stripe signing secrets start with whsec_. This one does not.");
   if (scheme.id === "slack" && /^(xox[a-z]-|xapp-)/.test(s)) notes.push("The secret looks like a Slack token. Requests are signed with the app's signing secret.");
   if (scheme.id === "razorpay" && /^rzp_(test|live)_/.test(s)) notes.push("The secret looks like a Razorpay API key ID. Webhooks are signed with the webhook secret.");
+  if (scheme.id === "paddle" && s && !s.startsWith("pdl_ntfset_")) notes.push("Paddle's secret keys for notification destinations start with pdl_ntfset_. This one does not.");
+  if (scheme.secretKey === "base64" && s && !decodedKey(s))
+    notes.push(`The secret cannot be decoded from base64. ${scheme.name} secrets are whsec_ followed by base64 text, and the decoded bytes are the key. The text of the secret was used as the key here.`);
 }
 
 /** Stripe may add unsigned debugging entries to its header. They narrow things down but prove nothing. */
@@ -299,9 +359,10 @@ async function hints(report: Report, input: VerifyInput, parsed: Parsed): Promis
   }
 }
 
-function remaining(scheme: Scheme): string[] {
+function remaining(scheme: Scheme, severalSecrets: boolean): string[] {
   const list = [
     `A wrong secret. This tool cannot tell a wrong secret from a changed body. Copy it again: ${scheme.secretName}.`,
+    ...(severalSecrets ? [] : ["A secret that was changed lately. Give the old and the new secret together and this tool says which one signed the request."]),
     "A body changed in a way that cannot be undone, such as reordered keys, 1.0 turned into 1, or fields added, removed or cut off.",
     "A header and body that come from two different deliveries.",
     "More than two of the known causes at once, not counting how the signature itself is written.",

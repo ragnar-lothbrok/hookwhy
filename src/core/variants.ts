@@ -7,7 +7,7 @@ import type { Scheme } from "./schemes.js";
 
 export type CauseId =
   | "json-reserialised" | "newline" | "charset" | "body-encoding" | "body-lost" | "form-reencoded"
-  | "secret-whitespace" | "secret-prefix" | "secret-quotes" | "secret-decoding" | "secret-missing"
+  | "secret-whitespace" | "secret-prefix" | "secret-quotes" | "secret-decoding" | "secret-missing" | "secret-other"
   | "signature-encoding" | "signature-part" | "signature-case" | "algorithm"
   | "timestamp-value" | "message-format" | "timestamp-expired";
 
@@ -209,30 +209,48 @@ function utf16le(text: string): Bytes {
   return out;
 }
 
-export function secretVariants(secret: string, direction: Direction): Variant<Bytes>[] {
+/** The key the scheme makes from the secret. Undefined when the scheme wants base64 and the secret is not base64. */
+export function decodedKey(secret: string): Bytes | undefined {
+  const text = secret.trim().replace(/^whsec_/, "");
+  return text ? fromBase64(text) : undefined;
+}
+
+export function keyFor(scheme: Scheme, secret: string): Bytes {
+  return (scheme.secretKey === "base64" && decodedKey(secret)) || utf8(secret);
+}
+
+export function secretVariants(secret: string, direction: Direction, scheme?: Scheme): Variant<Bytes>[] {
   const out = new ByteVariants();
-  out.add(utf8(secret));
   const one = (id: CauseId, label: string, value: Bytes | undefined) => out.add(value, { id, label });
   const trimmed = secret.trim();
-  one("secret-whitespace", "whitespace around the secret removed", utf8(trimmed));
-  one("secret-whitespace", "all whitespace inside the secret removed", utf8(secret.replace(/\s+/g, "")));
-  one("secret-whitespace", "a newline at the end of the secret", utf8(`${secret}\n`));
-  one("secret-whitespace", "a CRLF at the end of the secret", utf8(`${secret}\r\n`));
-  one("secret-whitespace", "a space at the end of the secret", utf8(`${secret} `));
-  one("secret-whitespace", "a space at the start of the secret", utf8(` ${secret}`));
+  const based = scheme?.secretKey === "base64";
+  /** The key a piece of secret text stands for under this scheme. */
+  const key = (text: string): Bytes | undefined => (based ? decodedKey(text) : utf8(text));
+  if (based) {
+    out.add(keyFor(scheme!, secret));
+    one("secret-decoding", "the whole secret used as text, without decoding it from base64", utf8(trimmed));
+    one("secret-decoding", "the whole secret used as text, without decoding it from base64", utf8(secret));
+    if (trimmed.startsWith("whsec_")) one("secret-decoding", "the part after whsec_ used as text, without decoding it from base64", utf8(trimmed.slice(6)));
+  } else out.add(utf8(secret));
+  one("secret-whitespace", "whitespace around the secret removed", key(trimmed));
+  one("secret-whitespace", "all whitespace inside the secret removed", key(secret.replace(/\s+/g, "")));
+  one("secret-whitespace", "a newline at the end of the secret", key(`${secret}\n`));
+  one("secret-whitespace", "a CRLF at the end of the secret", key(`${secret}\r\n`));
+  one("secret-whitespace", "a space at the end of the secret", key(`${secret} `));
+  one("secret-whitespace", "a space at the start of the secret", key(` ${secret}`));
 
   const unquoted = /^(["'`])([\s\S]*)\1$/.exec(trimmed)?.[2];
-  if (unquoted !== undefined) one("secret-quotes", "the quotes around the secret removed", utf8(unquoted));
-  one("secret-quotes", "double quotes around the secret", utf8(`"${secret}"`));
-  one("secret-quotes", "single quotes around the secret", utf8(`'${secret}'`));
+  if (unquoted !== undefined) one("secret-quotes", "the quotes around the secret removed", key(unquoted));
+  one("secret-quotes", "double quotes around the secret", key(`"${secret}"`));
+  one("secret-quotes", "single quotes around the secret", key(`'${secret}'`));
 
   const assignment = /^(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=\s*(["']?)([\s\S]+)\1$/.exec(trimmed)?.[2];
-  if (assignment) one("secret-prefix", "the variable name in front of the secret removed", utf8(assignment));
+  if (assignment) one("secret-prefix", "the variable name in front of the secret removed", key(assignment));
   const bare = trimmed.replace(/^whsec_/, "");
-  if (bare !== trimmed) one("secret-prefix", "the whsec_ prefix removed", utf8(bare));
-  else one("secret-prefix", "whsec_ added in front of the secret", utf8(`whsec_${trimmed}`));
+  if (bare !== trimmed) one("secret-prefix", "the whsec_ prefix removed", key(bare));
+  else one("secret-prefix", "whsec_ added in front of the secret", key(`whsec_${trimmed}`));
 
-  one("secret-decoding", "the secret decoded from base64", fromBase64(bare) ?? fromBase64(padded(bare)));
+  if (!based) one("secret-decoding", "the secret decoded from base64", fromBase64(bare) ?? fromBase64(padded(bare)));
   one("secret-decoding", "the secret decoded from hex", fromHex(bare));
   one("secret-decoding", "the secret encoded as base64", utf8(toBase64(utf8(secret))));
 
@@ -243,6 +261,25 @@ export function secretVariants(secret: string, direction: Direction): Variant<By
 }
 
 const padded = (text: string) => text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (text.length % 4)) % 4);
+
+/**
+ * The text before and after the body. Undefined when the template needs an id or
+ * timestamp that is not known. The template is split first, so text inside the
+ * id or timestamp is never read as a placeholder.
+ */
+export function fillTemplate(template: string, timestamp: string | undefined, id: string | undefined): [string, string] | undefined {
+  const sides: string[] = [];
+  for (const side of template.split("{body}")) {
+    let out = "";
+    for (const piece of side.split(/(\{timestamp\}|\{id\})/)) {
+      const value = piece === "{id}" ? id : piece === "{timestamp}" ? timestamp : piece;
+      if ((piece === "{id}" || piece === "{timestamp}") && !value) return undefined;
+      out += value;
+    }
+    sides.push(out);
+  }
+  return [sides[0] ?? "", sides[1] ?? ""];
+}
 
 export interface Message {
   before: Bytes;
@@ -255,17 +292,17 @@ export function messageVariants(
   timestamp: string | undefined,
   body: Bytes,
   suppliedTimestamp?: string,
+  id?: string,
 ): { standard: Message[]; window: Message[] } {
   const standard: Message[] = [];
   const seen = new Set<string>();
+  const fill = (template: string, t: string | undefined) => fillTemplate(template, t, id);
   const add = (template: string, t: string | undefined, changes: Change[]) => {
-    const needs = template.includes("{timestamp}");
-    if (needs && !t) return;
-    const filled = needs ? template.replaceAll("{timestamp}", t!) : template;
-    if (seen.has(filled)) return;
-    seen.add(filled);
-    const [before = "", after = ""] = filled.split("{body}");
-    standard.push({ before: utf8(before), after: utf8(after), changes });
+    const filled = fill(template, t);
+    const key = filled?.join("{body}");
+    if (!filled || seen.has(key!)) return;
+    seen.add(key!);
+    standard.push({ before: utf8(filled[0]), after: utf8(filled[1]), changes });
   };
 
   add(scheme.template, timestamp, []);
@@ -293,17 +330,20 @@ export function messageVariants(
       const centre = Number(timestamp);
       for (let d = 1; d <= 300; d++) {
         for (const off of [d, -d]) {
-          const [before = "", after = ""] = scheme.template.replaceAll("{timestamp}", String(centre + off)).split("{body}");
+          const filled = fill(scheme.template, String(centre + off));
+          if (!filled) continue;
+          const [before, after] = [utf8(filled[0]), utf8(filled[1])];
           const label = `the timestamp ${centre + off}, ${d} second${d === 1 ? "" : "s"} ${off > 0 ? "later" : "earlier"} than the one in the request`;
-          window.push({ before: utf8(before), after: utf8(after), changes: change("timestamp-value", label) });
+          window.push({ before, after, changes: change("timestamp-value", label) });
         }
       }
     }
   }
 
   add("{body}", timestamp, change("message-format", "only the body signed, without the timestamp"));
-  for (const template of ["{timestamp}.{body}", "{timestamp}{body}", "{timestamp}:{body}", "v0:{timestamp}:{body}", "{body}{timestamp}", "{body}.{timestamp}"])
-    add(template, timestamp, change("message-format", `the message built as ${template}`));
+  if (scheme.template.includes("{id}")) add("{timestamp}.{body}", timestamp, change("message-format", "the message id left out, so the message is {timestamp}.{body}"));
+  const others = ["{timestamp}.{body}", "{timestamp}{body}", "{timestamp}:{body}", "v0:{timestamp}:{body}", "{body}{timestamp}", "{body}.{timestamp}", "{id}.{timestamp}.{body}", "{id}{timestamp}{body}", "{timestamp}.{id}.{body}"];
+  for (const template of others) add(template, timestamp, change("message-format", `the message built as ${template}`));
   return { standard, window };
 }
 

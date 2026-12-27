@@ -39,6 +39,13 @@ export async function loadCapture(dir: string, name: string): Promise<Capture> {
   return read(file);
 }
 
+/** Every capture in the folder, oldest first. Files that are not captures are left out. */
+export async function listCaptures(dir: string): Promise<Capture[]> {
+  const files = (await readdir(dir).catch(() => [])).filter((f) => /^\d{8}T\d{6}Z-[0-9a-f]{6}\.json$/.test(f));
+  const all = await Promise.all(files.map((f) => read(join(dir, f)).catch(() => undefined)));
+  return all.filter((c): c is Capture => c !== undefined).sort((a, b) => (a.receivedAt < b.receivedAt ? -1 : a.receivedAt > b.receivedAt ? 1 : a.id < b.id ? -1 : 1));
+}
+
 async function read(file: string): Promise<Capture> {
   let value: Capture;
   try {
@@ -46,7 +53,7 @@ async function read(file: string): Promise<Capture> {
   } catch (error) {
     throw new Error(`Cannot read the capture ${file}: ${(error as Error).message}`);
   }
-  if (value?.version !== 1 || !Array.isArray(value.headers) || typeof value.bodyBase64 !== "string")
+  if (value?.version !== 1 || !Array.isArray(value.headers) || typeof value.bodyBase64 !== "string" || typeof value.id !== "string" || typeof value.receivedAt !== "string")
     throw new Error(`${file} is not a hookwhy capture.`);
   return value;
 }

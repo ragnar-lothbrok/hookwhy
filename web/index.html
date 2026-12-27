@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="%CSP%">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="Find out why a webhook signature does not match. Stripe, GitHub, Shopify, Razorpay, Slack and generic HMAC. Runs in your browser and sends nothing.">
+<meta name="description" content="Find out why a webhook signature does not match. Stripe, GitHub, Shopify, Razorpay, Slack, Standard Webhooks, Svix, Paddle and generic HMAC. Runs in your browser and sends nothing.">
 <title>hookwhy: why does this webhook signature not match?</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23123c4a'/%3E%3Cpath d='M8 11h16M8 21h16M20 6 12 26' stroke='%23ffd166' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>%STYLE%</style>
@@ -54,6 +54,11 @@
         <textarea id="signature" rows="2" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
       </div>
 
+      <div class="field" id="id-field" hidden>
+        <label for="message-id" id="id-label">Message id header</label>
+        <input id="message-id" type="text" autocomplete="off" spellcheck="false">
+      </div>
+
       <div class="field" id="timestamp-field" hidden>
         <label for="timestamp" id="timestamp-label">Timestamp header</label>
         <input id="timestamp" type="text" inputmode="numeric" autocomplete="off" spellcheck="false">
@@ -78,12 +83,42 @@
         </div>
       </details>
 
+      <details>
+        <summary>The secret was changed, and I have both</summary>
+        <div class="field">
+          <label for="other-secret">The other secret, old or new</label>
+          <textarea id="other-secret" class="masked" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true"></textarea>
+          <p class="help">If the secret above does not explain the signature, this one is tried, and the result says which of the two signed the request.</p>
+        </div>
+      </details>
+
+      <details>
+        <summary>Load a request saved by hookwhy listen</summary>
+        <div class="field">
+          <label for="capture">Capture file</label>
+          <input id="capture" type="file" accept=".json,application/json">
+          <p class="help" id="capture-help">Read on this device only. It fills in the sender, headers and body. You still type the secret.</p>
+        </div>
+      </details>
+
       <button type="button" id="go">Find the cause</button>
     </section>
 
     <p id="status" class="hidden-text" role="status"></p>
     <section class="result" aria-label="Result" id="result"></section>
   </div>
+
+  <section class="compare" aria-label="Compare two copies of a body">
+    <h2>Compare two copies of a body</h2>
+    <p>No secret needed. Paste the body as the sender shows it and the body your code got. You get every difference, and the known change that explains it when there is one.</p>
+    <div class="grid">
+      <label>The sender's copy <textarea id="sent" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+      <label>Your copy <textarea id="received" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+    </div>
+    <p class="help">A text box turns Windows line endings into plain newlines. For exact bytes, use hookwhy compare on the command line.</p>
+    <button type="button" id="compare-go">Compare</button>
+    <div id="compare-result" class="result" role="status"></div>
+  </section>
 
   <section class="privacy">
     <h2>For debugging, not for production</h2>

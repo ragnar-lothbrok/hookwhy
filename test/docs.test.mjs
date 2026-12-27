@@ -90,7 +90,7 @@ test("the formats page matches a real capture, a real report and the list of cau
 
   const advice = await readFile(new URL("../src/core/advice.ts", import.meta.url), "utf8");
   const ids = [...advice.matchAll(/case "([a-z-]+)":/g)].map((m) => m[1]);
-  assert.equal(ids.length, 18);
+  assert.equal(ids.length, 19);
   const section = html["formats.html"].split('id="causes"')[1];
   assert.deepEqual([...section.matchAll(/<td><code>([a-z-]+)<\/code>/g)].map((m) => m[1]).sort(), ids.sort());
 });
@@ -148,4 +148,51 @@ test("README and docs give the same local set-up steps, and they work", async ()
   const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   for (const [, script] of section.matchAll(/npm run ([a-z:]+)/g)) assert.ok(script in pkg.scripts, `npm run ${script}`);
   assert.ok(section.includes(`\`${pkg.version}\``));
+});
+
+test("the formats page matches a real comparison and a real capture list", async () => {
+  const { mkdtemp, rm, writeFile } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { saveCapture } = await import("../dist/cli/capture.js");
+  const tmp = await mkdtemp(join(tmpdir(), "hookwhy-docs-"));
+  const run = (args) => {
+    try {
+      return execFileSync(process.execPath, [MAIN, ...args], { cwd: tmp, encoding: "utf8" });
+    } catch (error) {
+      return error.stdout;
+    }
+  };
+  const example = (anchor) => JSON.parse(decode(/<pre><code>([\s\S]*?)<\/code>/.exec(html["formats.html"].split(`id="${anchor}"`)[1])[1]));
+  try {
+    await writeFile(join(tmp, "sent"), "Hello, World!");
+    await writeFile(join(tmp, "received"), "Hello, World!\n");
+    const real = JSON.parse(run(["compare", "--sent-file", "sent", "--received-file", "received", "--json"]));
+    const shown = example("comparison");
+    // The page's example is this very run, with only the long fix text cut short.
+    shown.explainedBy[0].fix = real.explainedBy[0].fix;
+    assert.deepEqual(shown, real);
+    const fields = codes("formats.html");
+    const page = text("formats.html");
+    for (const key of Object.keys(real)) assert.ok(fields.has(key), `comparison field ${key}`);
+    for (const key of [...Object.keys(real.differences[0]), ...Object.keys(real.explainedBy[0])]) assert.ok(page.includes(key), `nested field ${key}`);
+
+    await saveCapture(join(tmp, ".hookwhy"), { method: "POST", path: "/hook", headers: [["X-Hub-Signature-256", "sha256=00"]], bodyBase64: "eA==" });
+    const [row] = JSON.parse(run(["list", "--json"]));
+    assert.deepEqual(Object.keys(example("list")[0]), Object.keys(row));
+    assert.equal(row.scheme, "github");
+    const listSection = html["formats.html"].split('id="list"')[1].split("<h2")[0];
+    for (const key of Object.keys(row)) assert.ok(listSection.includes(`<code>${key}</code>`), `list field ${key}`);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("the module page's compare example works", () => {
+  const example = decode(/<pre><code>(import \{ compare[\s\S]*?)<\/code>/.exec(html["library.html"])[1]);
+  const promised = [...example.matchAll(/^result\.[\w.[\]]+;\s+\/\/ (.*)$/gm)].map((m) => String(JSON.parse(m[1])));
+  assert.equal(promised.length, 3);
+  const script = example.replace(/^result\.([\w.[\]]+);.*$/gm, "console.log(result.$1);");
+  const cwd = new URL("..", import.meta.url).pathname;
+  assert.equal(execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd, encoding: "utf8" }), `${promised.join("\n")}\n`);
 });

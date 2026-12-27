@@ -1,6 +1,7 @@
 import { type Bytes, fromBase64, utf8, visible } from "../src/core/bytes.js";
+import { compare } from "../src/core/compare.js";
 import { type Explanation, explain, type Report, type VerifyInput } from "../src/core/explain.js";
-import { SCHEMES, type SchemeId } from "../src/core/schemes.js";
+import { detectScheme, SCHEMES, type SchemeId } from "../src/core/schemes.js";
 import { sign } from "../src/core/sign.js";
 import { type Framework, FRAMEWORKS, snippet } from "../src/core/snippets.js";
 import type { Algorithm } from "../src/core/hmac.js";
@@ -9,6 +10,11 @@ const $ = <T extends HTMLElement = HTMLInputElement>(id: string): T => document.
 const secret = $<HTMLTextAreaElement>("secret");
 const signature = $<HTMLTextAreaElement>("signature");
 const timestamp = $("timestamp");
+const messageId = $("message-id");
+const otherSecret = $<HTMLTextAreaElement>("other-secret");
+const capture = $("capture");
+const sent = $<HTMLTextAreaElement>("sent");
+const received = $<HTMLTextAreaElement>("received");
 const body = $<HTMLTextAreaElement>("body");
 const kind = $<HTMLSelectElement>("body-kind");
 const file = $("file");
@@ -43,9 +49,11 @@ function update(): void {
   const scheme = SCHEMES[chosen()];
   const generic = scheme.id === "generic";
   $<HTMLElement>("generic").hidden = !generic;
-  const timed = scheme.id === "slack" || (generic && $("template").value.includes("{timestamp}"));
+  const timed = generic ? $("template").value.includes("{timestamp}") : scheme.timestampHeader !== undefined;
   $<HTMLElement>("timestamp-field").hidden = !timed;
-  $<HTMLElement>("timestamp-label").textContent = generic ? "Timestamp" : "X-Slack-Request-Timestamp header";
+  $<HTMLElement>("timestamp-label").textContent = generic ? "Timestamp" : `${title(scheme.timestampHeader ?? "timestamp")} header`;
+  $<HTMLElement>("id-field").hidden = generic ? !$("template").value.includes("{id}") : scheme.idHeader === undefined;
+  $<HTMLElement>("id-label").textContent = generic ? "Message id" : `${title(scheme.idHeader ?? "id")} header`;
   $<HTMLElement>("signature-label").textContent = generic ? "Signature" : `${title(scheme.signatureHeader)} header`;
   $<HTMLElement>("secret-help").textContent = `Use ${scheme.secretName}.`;
   body.hidden = kind.value === "file";
@@ -86,6 +94,8 @@ async function run(): Promise<void> {
       body: bytes,
       signature: signature.value,
       timestamp: $<HTMLElement>("timestamp-field").hidden ? undefined : timestamp.value,
+      id: $<HTMLElement>("id-field").hidden ? undefined : messageId.value,
+      otherSecrets: otherSecret.value ? [otherSecret.value] : [],
       computed: computed.value,
       generic: {
         algorithm: $<HTMLSelectElement>("algorithm").value as Algorithm,
@@ -119,6 +129,8 @@ function show(report: Report, given: Bytes): void {
   else if (report.status === "unexplained") out.push(verdict("bad", "No known cause reproduces it", `Tried ${report.tried.combinations.toLocaleString("en")} combinations. None gives this signature.`));
   else out.push(verdict("", "Cannot check the signature", report.problem ?? ""));
 
+  if (otherSecret.value && report.explanation && !report.explanation.secretIndex)
+    out.push(el("p", { class: "muted", text: "Signed with the first secret, not the other one you gave." }));
   if (inCode) out.push(...explanation(own!.explanation!, given));
   else if (report.explanation) out.push(...explanation(report.explanation, given));
   if (report.notes.length) out.push(el("h3", { text: "Notes" }), list(report.notes));
@@ -218,11 +230,74 @@ async function example(name: string): Promise<void> {
   secret.value = name === "secret" ? `${key}\n` : name === "wrong" ? "another-made-up-secret" : key;
   signature.value = headers[SCHEMES[id].signatureHeader]!;
   body.value = name === "json" ? JSON.stringify(JSON.parse(EXAMPLE_BODY), null, 2) : EXAMPLE_BODY;
+  otherSecret.value = "";
   computed.value = name === "computed" ? (await sign({ ...SCHEMES.razorpay }, key, utf8(EXAMPLE_BODY)))["x-razorpay-signature"]! : "";
   document.querySelector("details")!.open = name === "computed";
   await run();
 }
 
+/** Fills the form from a file written by "hookwhy listen". The file holds no secret, and none is filled in. */
+async function loadCaptureFile(): Promise<void> {
+  const help = $<HTMLElement>("capture-help");
+  const picked = capture.files?.[0];
+  if (!picked) return;
+  try {
+    if (picked.size > 40 * 1024 * 1024) throw new Error("too large");
+    const value = JSON.parse(await picked.text()) as { version?: unknown; headers?: unknown; bodyBase64?: unknown };
+    const pairs = Array.isArray(value.headers) ? value.headers : undefined;
+    const ok = value.version === 1 && typeof value.bodyBase64 === "string" && pairs?.every((p) => Array.isArray(p) && typeof p[0] === "string" && typeof p[1] === "string");
+    if (!ok || fromBase64(value.bodyBase64 as string) === undefined) throw new Error("not a capture");
+    const headers = Object.fromEntries([...(pairs as [string, string][])].reverse().map(([k, v]) => [k.toLowerCase(), v]));
+    const id = detectScheme(headers);
+    if (id) document.querySelector<HTMLInputElement>(`input[name=scheme][value=${id}]`)!.checked = true;
+    kind.value = "base64";
+    body.value = value.bodyBase64 as string;
+    update();
+    const scheme = SCHEMES[chosen()];
+    signature.value = (id && [scheme.signatureHeader, ...scheme.otherHeaders.map((h) => h.name)].map((n) => headers[n]).find((v) => v !== undefined)) || "";
+    timestamp.value = (id && scheme.timestampHeader && headers[scheme.timestampHeader]) || "";
+    messageId.value = (id && scheme.idHeader && headers[scheme.idHeader]) || "";
+    help.textContent = id
+      ? `Loaded a ${scheme.name} request. Type the secret, then press "Find the cause".`
+      : "Loaded the body. The headers do not show who sent it, so choose the sender and paste the signature yourself.";
+  } catch {
+    help.textContent = "This file is not a request saved by hookwhy listen.";
+  }
+  capture.value = "";
+}
+
+function runCompare(): void {
+  const out = $<HTMLElement>("compare-result");
+  const c = compare(utf8(sent.value), utf8(received.value));
+  if (c.same) return out.replaceChildren(verdict("good", "The two copies are the same", `Both are ${c.sentLength.toLocaleString("en")} bytes, equal byte for byte.`));
+  const count = c.differences.length;
+  const nodes: Node[] = [
+    verdict("bad", `They differ in ${count.toLocaleString("en")} place${count === 1 ? "" : "s"}`, `The sender's copy is ${c.sentLength.toLocaleString("en")} bytes. Yours is ${c.receivedLength.toLocaleString("en")} bytes.`),
+  ];
+  for (const k of c.explainedBy)
+    nodes.push(
+      el(
+        "article",
+        { class: "cause" },
+        el("h3", { text: k.title }),
+        el("p", { class: "how", text: `${k.appliedTo === "received" ? "The sender's copy is your copy with" : "Your copy is the sender's copy with"}: ${k.change}.` }),
+        el("p", { text: k.fix }),
+      ),
+    );
+  if (!c.explainedBy.length) nodes.push(el("p", { text: "No single known change turns one copy into the other." }));
+  if (!c.aligned) nodes.push(el("p", { class: "muted", text: "The copies differ too much to line up, so the whole stretch that differs is shown as one block." }));
+  const show = (b: Bytes) => (b.length ? visible(b, 200) : "(nothing)");
+  for (const d of c.differences.slice(0, 50))
+    nodes.push(
+      el("h3", { text: `At byte ${d.sentAt.toLocaleString("en")} of the sender's copy, byte ${d.receivedAt.toLocaleString("en")} of yours` }),
+      el("div", { class: "diff" }, el("span", { text: "Sender" }), el("code", { text: show(d.sent) }), el("span", { text: "Yours" }), el("code", { text: show(d.received) })),
+    );
+  if (count > 50) nodes.push(el("p", { class: "muted", text: `${(count - 50).toLocaleString("en")} more are not shown.` }));
+  out.replaceChildren(...nodes);
+}
+
+capture.addEventListener("change", () => void loadCaptureFile());
+$<HTMLButtonElement>("compare-go").addEventListener("click", runCompare);
 for (const button of document.querySelectorAll<HTMLButtonElement>("[data-example]")) button.addEventListener("click", () => void example(button.dataset.example!));
 $<HTMLButtonElement>("reveal").addEventListener("click", (event) => {
   const shown = secret.classList.toggle("shown");
@@ -238,10 +313,13 @@ document.addEventListener("keydown", (event) => {
 });
 // Also covers the copy a browser keeps for its back button.
 addEventListener("pagehide", () => {
-  for (const field of [secret, signature, body, computed]) field.value = "";
+  for (const field of [secret, signature, body, computed, otherSecret, sent, received]) field.value = "";
   timestamp.value = "";
+  messageId.value = "";
   file.value = "";
+  capture.value = "";
   result.replaceChildren();
+  $<HTMLElement>("compare-result").replaceChildren();
   start();
 });
 

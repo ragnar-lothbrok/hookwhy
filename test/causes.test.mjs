@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { explain } from "../dist/core/index.js";
-import { buf, headersFor, mac, message, NOW, SCHEMES, SECRETS, TIMED, wrap } from "./helpers.mjs";
+import { explain, resolveScheme } from "../dist/core/index.js";
+import { buf, headersFor, keyOf, mac, message, NOW, SCHEMES, SECRETS, TIMED, WITH_ID, wrap } from "./helpers.mjs";
 
 const JSON_BODY = '{"id":"evt_example","amount":1.0,"name":"Zoë","url":"https://example.com/a","tags":[],"list":[1,{"k":null}]}';
 const pretty = `{
@@ -53,6 +53,15 @@ const BODY_CASES = {
   "empty body signed": [{ signed: "", body: JSON_BODY }, ["body-lost"]],
 };
 
+// Here the key is the secret decoded from base64, so whitespace around it does no harm and other mistakes are possible.
+const decodedSecretCases = (s) => ({
+  "quotes around secret": [{ secret: `"${s}"` }, ["secret-quotes"]],
+  "variable name in secret": [{ secret: `WEBHOOK_SECRET=${s}` }, ["secret-prefix"]],
+  "sender used the text as the key": [{ secret: s, key: Buffer.from(s) }, ["secret-decoding"]],
+  "sender used the text after whsec_": [{ secret: s, key: Buffer.from(s.slice(6)) }, ["secret-decoding"]],
+  "empty secret at the sender": [{ secret: s, key: "" }, ["secret-missing"]],
+});
+
 const secretCases = (s) => ({
   "newline after secret": [{ secret: `${s}\n` }, ["secret-whitespace"]],
   "spaces around secret": [{ secret: ` ${s} ` }, ["secret-whitespace"]],
@@ -71,21 +80,28 @@ for (const scheme of SCHEMES) {
   });
 
   test(`${scheme}: secret causes`, async () => {
-    for (const [name, [input, expected]] of Object.entries(secretCases(SECRETS[scheme]))) {
+    const decoded = WITH_ID.includes(scheme);
+    for (const [name, [input, expected]] of Object.entries((decoded ? decodedSecretCases : secretCases)(SECRETS[scheme]))) {
       await received(scheme, { signed: JSON_BODY, key: SECRETS[scheme], ...input }, expected, name);
+    }
+    if (decoded) {
+      await received(scheme, { signed: JSON_BODY, body: pretty, key: SECRETS[scheme], secret: `'${SECRETS[scheme]}'` }, ["json-reserialised", "secret-quotes"], "body and secret together");
+      const spaced = await explain({ scheme, secret: ` ${SECRETS[scheme]}\n`, body: new Uint8Array(buf(JSON_BODY)), headers: headersFor(scheme, JSON_BODY), now: NOW });
+      assert.equal(spaced.status, "valid", "whitespace around a base64 secret is dropped when it is decoded");
+      return;
     }
     await received(scheme, { signed: JSON_BODY, body: pretty, key: SECRETS[scheme], secret: `${SECRETS[scheme]}\n` }, ["json-reserialised", "secret-whitespace"], "body and secret together");
   });
 
   test(`${scheme}: mistakes in the user's own code`, async () => {
-    const key = SECRETS[scheme];
+    const key = keyOf(scheme, SECRETS[scheme]);
     const own = async (computed, expected, name, body = JSON_BODY) => {
-      const r = await explain({ scheme, secret: key, body: new Uint8Array(buf(body)), headers: headersFor(scheme, body), computed, now: NOW });
+      const r = await explain({ scheme, secret: SECRETS[scheme], body: new Uint8Array(buf(body)), headers: headersFor(scheme, body), computed, now: NOW });
       assert.equal(r.status, "valid", `${scheme}: ${name}`);
       assert.equal(r.computed.status, expected.length ? "explained" : "same", `${scheme}: ${name}`);
       assert.deepEqual(ids(r.computed.explanation), expected, `${scheme}: ${name}`);
     };
-    const right = scheme === "shopify" ? "base64" : "hex";
+    const right = scheme === "shopify" || WITH_ID.includes(scheme) ? "base64" : "hex";
     const swapped = right === "hex" ? "base64" : "hex";
     const digest = (m, k = key, encoding = right) => wrap(scheme, mac({ key: k, message: m, encoding }));
     await own(digest(message(scheme, JSON_BODY)), [], "correct");
@@ -95,6 +111,10 @@ for (const scheme of SCHEMES) {
     await own(digest(message(scheme, "")), ["body-lost"], "body already read");
     await own(digest(message(scheme, JSON_BODY), ""), ["secret-missing"], "empty secret");
     await own(digest(message(scheme, JSON_BODY), "undefined"), ["secret-missing"], "undefined secret");
+    if (WITH_ID.includes(scheme)) {
+      await own(digest(message(scheme, JSON_BODY), SECRETS[scheme]), ["secret-decoding"], "secret used as text");
+      await own(digest(Buffer.concat([buf(`${NOW}.`), buf(JSON_BODY)])), ["message-format"], "message id left out");
+    }
     if (right === "hex") {
       await own(wrap(scheme, mac({ key, message: message(scheme, JSON_BODY) }).toUpperCase()), ["signature-case"], "upper case");
     }
@@ -128,7 +148,10 @@ for (const scheme of SCHEMES) {
 test("timed schemes: expired, future and wrong timestamps", async () => {
   for (const scheme of TIMED) {
     const base = { scheme, secret: SECRETS[scheme], body: new Uint8Array(buf(JSON_BODY)), headers: headersFor(scheme, JSON_BODY) };
-    for (const [now, status] of [[NOW + 300, "valid"], [NOW + 301, "outside-tolerance"], [NOW - 301, "outside-tolerance"]])
+    // Paddle's own libraries allow 5 seconds. The others allow 5 minutes.
+    const limit = scheme === "paddle" ? 5 : 300;
+    assert.equal(resolveScheme(scheme).toleranceSeconds, limit);
+    for (const [now, status] of [[NOW + limit, "valid"], [NOW + limit + 1, "outside-tolerance"], [NOW - limit - 1, "outside-tolerance"]])
       assert.equal((await explain({ ...base, now })).status, status, `${scheme} at ${now - NOW}`);
     const both = await explain({ ...base, body: new Uint8Array(buf(pretty)), now: NOW + 86400 * 3 });
     assert.equal(both.status, "explained");

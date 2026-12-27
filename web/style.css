@@ -70,6 +70,15 @@ mark{background:var(--spark);color:#10272f;border-radius:2px}
 ul{margin:0;padding-left:18px;font-size:15px}
 li{margin-bottom:5px}
 .muted{color:var(--soft);font-size:14px}
+.compare{max-width:760px;padding-block:32px 0}
+.compare h2{font-size:18px;margin:0 0 6px}
+.compare>p{margin:0 0 12px;color:var(--soft)}
+.compare .grid{margin-bottom:6px}
+.compare .help{margin-bottom:12px}
+#compare-go{border:1px solid var(--deep);border-radius:8px;background:var(--panel);color:var(--ink);font-weight:650;padding:9px 18px}
+.compare .result{position:static;margin-top:16px}
+.compare .result:empty{display:none}
+@media (max-width:560px){.compare .grid{grid-template-columns:minmax(0,1fr)}}
 .privacy{max-width:760px;padding-block:32px 0}
 .privacy:last-child{padding-bottom:48px}
 .privacy h2{font-size:18px;margin:0 0 6px}

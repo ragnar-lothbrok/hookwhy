@@ -18,6 +18,9 @@ const ENV: Record<string, string> = {
   shopify: "SHOPIFY_CLIENT_SECRET",
   razorpay: "RAZORPAY_WEBHOOK_SECRET",
   slack: "SLACK_SIGNING_SECRET",
+  standardwebhooks: "STANDARD_WEBHOOKS_SECRET",
+  svix: "SVIX_WEBHOOK_SECRET",
+  paddle: "PADDLE_WEBHOOK_SECRET",
   generic: "WEBHOOK_SECRET",
 };
 
@@ -29,8 +32,12 @@ export function snippet(scheme: Scheme, framework: Framework): { language: "js" 
 }
 
 const timed = (s: Scheme) => s.template.includes("{timestamp}");
-const usesTimestampHeader = (s: Scheme) => timed(s) && s.id !== "stripe";
+const usesTimestampHeader = (s: Scheme) => timed(s) && s.layout?.kind !== "pairs";
 const timestampHeader = (s: Scheme) => s.timestampHeader ?? "x-timestamp";
+const usesId = (s: Scheme) => s.template.includes("{id}");
+const idHeader = (s: Scheme) => s.idHeader ?? "x-id";
+/** The extra arguments after the signature header, in the order the functions take them. */
+const extras = (s: Scheme, timestamp: string, id: string) => [...(usesTimestampHeader(s) ? [timestamp] : []), ...(usesId(s) ? [id] : [])].map((a) => `, ${a}`).join("");
 const q = (text: string) => JSON.stringify(text);
 
 /** Splits the template into the text before and after the body, as code expressions. */
@@ -40,7 +47,8 @@ function around(scheme: Scheme, expression: (literal: string) => string): [strin
 }
 
 function nodeVerify(s: Scheme): string {
-  const [before, after] = around(s, (t) => "`" + t.replace(/[`\\$]/g, "\\$&").replaceAll("{timestamp}", "${timestamp}") + "`");
+  const [before, after] = around(s, (t) => "`" + t.replace(/[`\\$]/g, "\\$&").replaceAll("{timestamp}", "${timestamp}").replaceAll("{id}", "${id}") + "`");
+  const layout = s.layout;
   const lines = [
     `import { createHmac, timingSafeEqual } from "node:crypto";`,
     ``,
@@ -54,29 +62,36 @@ function nodeVerify(s: Scheme): string {
     `}`,
     ``,
     `// rawBody must be the bytes that arrived, as a Buffer.`,
-    `function isValid(rawBody, header${usesTimestampHeader(s) ? ", timestamp" : ""}) {`,
+    `function isValid(rawBody, header${extras(s, "timestamp", "id")}) {`,
   ];
-  if (s.id === "stripe") {
+  if (s.secretKey === "base64")
+    lines.splice(4, 0, `// The key is the bytes behind the secret, not its text.`, `const key = Buffer.from(secret.trim().replace(/^whsec_/, ""), "base64");`);
+  if (layout?.kind === "pairs") {
     lines.push(
-      `  const parts = String(header ?? "").split(",").map((p) => p.trim().split("="));`,
-      `  const timestamp = parts.find(([k]) => k === "t")?.[1];`,
-      `  const signatures = parts.filter(([k, v]) => k === "v1" && v).map(([, v]) => v);`,
+      `  const parts = String(header ?? "").split(${q(layout.separator)}).map((p) => p.trim().split("="));`,
+      `  const timestamp = parts.find(([k]) => k === ${q(layout.timestamp)})?.[1];`,
+      `  const signatures = parts.filter(([k, v]) => k === ${q(layout.signature)} && v).map(([, v]) => v);`,
+    );
+  } else if (layout) {
+    lines.push(
+      `  if (!header${usesId(s) ? " || !id" : ""}) return false;`,
+      `  const signatures = String(header).split(" ").filter((v) => v.startsWith(${q(`${layout.version},`)})).map((v) => v.slice(${layout.version.length + 1}));`,
     );
   } else {
-    lines.push(`  if (!header) return false;`);
+    lines.push(`  if (!header${usesId(s) ? " || !id" : ""}) return false;`);
   }
   if (timed(s) && s.toleranceSeconds)
     lines.push(`  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) <= ${s.toleranceSeconds})) return false;`);
-  lines.push(`  const digest = createHmac("${s.algorithm}", secret)`);
+  lines.push(`  const digest = createHmac("${s.algorithm}", ${s.secretKey === "base64" ? "key" : "secret"})`);
   if (before) lines.push(`    .update(${before})`);
   lines.push(`    .update(rawBody)`);
   if (after) lines.push(`    .update(${after})`);
   lines.push(`    .digest("${s.encoding}");`);
-  lines.push(s.id === "stripe" ? `  return signatures.some((v) => same(v, digest));` : `  return same(header, ${s.prefix ? `${q(s.prefix)} + digest` : "digest"});`, `}`);
+  lines.push(layout ? `  return signatures.some((v) => same(v, digest));` : `  return same(header, ${s.prefix ? `${q(s.prefix)} + digest` : "digest"});`, `}`);
   return lines.join("\n");
 }
 
-const nodeArgs = (s: Scheme, get: (name: string) => string) => [get(s.signatureHeader), ...(usesTimestampHeader(s) ? [get(timestampHeader(s))] : [])].join(", ");
+const nodeArgs = (s: Scheme, get: (name: string) => string) => get(s.signatureHeader) + extras(s, get(timestampHeader(s)), get(idHeader(s)));
 
 const NODE: Record<"express" | "fastify" | "next" | "lambda", (s: Scheme) => string> = {
   express: (s) => `import express from "express";
@@ -139,11 +154,13 @@ export async function POST(request) {
 function pythonVerify(s: Scheme): string {
   const [before, after] = around(s, (t) => {
     const literal = q(t).replace(/\\u007f/g, "\\x7f");
-    return t.includes("{timestamp}") ? `${literal}.replace("{timestamp}", timestamp).encode()` : `${literal}.encode()`;
+    return `${literal}${t.includes("{id}") ? `.replace("{id}", message_id)` : ""}${t.includes("{timestamp}") ? `.replace("{timestamp}", timestamp)` : ""}.encode()`;
   });
+  const layout = s.layout;
+  const based = s.secretKey === "base64";
   const message = [before, "raw_body", after].filter(Boolean).join(" + ");
   const lines = [
-    ...(s.encoding === "base64" ? ["import base64"] : []),
+    ...(s.encoding === "base64" || based ? ["import base64"] : []),
     `import hashlib`,
     `import hmac`,
     `import os`,
@@ -152,6 +169,7 @@ function pythonVerify(s: Scheme): string {
     `SECRET = os.environ["${ENV[s.id]}"]`,
     `if not SECRET:`,
     `    raise RuntimeError("${ENV[s.id]} is empty")`,
+    ...(based ? [`# The key is the bytes behind the secret, not its text.`, `KEY = base64.b64decode(SECRET.strip().removeprefix("whsec_"))`] : []),
     ``,
     ``,
     `def same(a, b):`,
@@ -159,24 +177,26 @@ function pythonVerify(s: Scheme): string {
     ``,
     ``,
     `# raw_body must be the bytes that arrived.`,
-    `def is_valid(raw_body, header${usesTimestampHeader(s) ? ", timestamp" : ""}):`,
-    `    if not header:`,
+    `def is_valid(raw_body, header${extras(s, "timestamp", "message_id")}):`,
+    `    if not header${usesId(s) ? " or not message_id" : ""}:`,
     `        return False`,
   ];
-  if (s.id === "stripe") {
+  if (layout?.kind === "pairs") {
     lines.push(
-      `    parts = [p.strip().split("=", 1) for p in header.split(",") if "=" in p]`,
-      `    timestamp = next((v for k, v in parts if k == "t"), "")`,
-      `    signatures = [v for k, v in parts if k == "v1"]`,
+      `    parts = [p.strip().split("=", 1) for p in header.split(${q(layout.separator)}) if "=" in p]`,
+      `    timestamp = next((v for k, v in parts if k == ${q(layout.timestamp)}), "")`,
+      `    signatures = [v for k, v in parts if k == ${q(layout.signature)}]`,
     );
+  } else if (layout) {
+    lines.push(`    signatures = [v[${layout.version.length + 1}:] for v in header.split(" ") if v.startswith(${q(`${layout.version},`)})]`);
   }
   if (timed(s)) {
     lines.push(`    if not (timestamp and timestamp.isascii() and timestamp.isdigit()):`, `        return False`);
     if (s.toleranceSeconds) lines.push(`    if abs(time.time() - int(timestamp)) > ${s.toleranceSeconds}:`, `        return False`);
   }
-  lines.push(`    mac = hmac.new(SECRET.encode(), ${message}, hashlib.${s.algorithm})`);
+  lines.push(`    mac = hmac.new(${based ? "KEY" : "SECRET.encode()"}, ${message}, hashlib.${s.algorithm})`);
   lines.push(s.encoding === "hex" ? `    digest = mac.hexdigest()` : `    digest = base64.b64encode(mac.digest()).decode()`);
-  lines.push(s.id === "stripe" ? `    return any(same(v, digest) for v in signatures)` : `    return same(header, ${s.prefix ? `${q(s.prefix)} + digest` : "digest"})`);
+  lines.push(layout ? `    return any(same(v, digest) for v in signatures)` : `    return same(header, ${s.prefix ? `${q(s.prefix)} + digest` : "digest"})`);
   return lines.join("\n");
 }
 

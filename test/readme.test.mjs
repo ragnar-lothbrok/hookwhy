@@ -44,3 +44,44 @@ test("the module example gives the answer the README says", () => {
   const out = execFileSync(process.execPath, ["--input-type=module", "-e", block("## Use it from code", "js")], { cwd, encoding: "utf8" });
   assert.equal(out, "explained\nthe trailing newline removed\n");
 });
+
+test("the two-secret and compare examples print what the README shows", async () => {
+  const { writeFile } = await import("node:fs/promises");
+  const dir = await mkdtemp(join(tmpdir(), "hookwhy-readme-"));
+  // The block with no language after a heading is the output the README shows.
+  const shown = (title) => [...section(title).matchAll(/```(\w*)\n([\s\S]*?)```/g)].find((m) => m[1] === "")[2].split("\n").filter((line) => line.trim());
+  const run = (command, env) => spawnSync("bash", ["-c", `hookwhy() { "${process.execPath}" "${MAIN}" "$@"; }\n${command}`], { cwd: dir, encoding: "utf8", env: { ...process.env, ...env } });
+  try {
+    await writeFile(join(dir, "body.txt"), "Hello, World!");
+    const rotated = run(block("### The secret was changed, and I have both", "bash"), { NEW_SECRET: "a-new-made-up-secret", OLD_SECRET: "It's a Secret to Everybody" });
+    assert.equal(rotated.status, 1, rotated.stderr);
+    const lines = shown("### The secret was changed, and I have both");
+    assert.ok(lines.length >= 4);
+    for (const line of lines) assert.ok(rotated.stdout.includes(line), line);
+
+    await writeFile(join(dir, "sent.txt"), "Hello, World!");
+    await writeFile(join(dir, "received.txt"), "Hello, World!\n");
+    const compared = run(block("### See how two copies of a body differ", "bash"));
+    assert.equal(compared.status, 1, compared.stderr);
+    const expected = shown("### See how two copies of a body differ");
+    assert.ok(expected.length >= 8);
+    for (const line of expected) assert.ok(compared.stdout.includes(line), line);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("the README names every scheme, and the decisions it made for the owner", async () => {
+  const { SCHEMES } = await import("../dist/core/index.js");
+  const table = section("## Supported schemes");
+  for (const scheme of Object.values(SCHEMES)) {
+    assert.ok(readme.includes(`\`${scheme.id}\``), scheme.id);
+    if (scheme.id === "generic") continue;
+    assert.ok(table.toLowerCase().includes(`\`${scheme.signatureHeader}\``), scheme.signatureHeader);
+    assert.ok(table.includes(`\`${scheme.template}\``), `${scheme.id} template`);
+    for (const doc of scheme.docs.slice(0, 1)) assert.ok(table.includes(doc.url), doc.url);
+  }
+  assert.match(readme, /\n## Decisions made for the owner to confirm\n/);
+  assert.match(section("## Decisions made for the owner to confirm"), /Paddle's time window \| 5 seconds/);
+  assert.equal(SCHEMES.paddle.toleranceSeconds, 5);
+});

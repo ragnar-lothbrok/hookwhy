@@ -2,17 +2,19 @@
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import {
-  detectScheme, explain, FRAMEWORKS, type Framework, type GenericOptions, resolveScheme, SCHEMES, type Scheme, type SchemeId, sign, snippet, toBase64,
+  compare, detectScheme, explain, FRAMEWORKS, type Framework, type GenericOptions, resolveScheme, SCHEMES, type Scheme, type SchemeId, sign, snippet, toBase64,
 } from "../core/index.js";
-import { type Capture, headerMap, loadCapture } from "./capture.js";
+import { type Capture, headerMap, listCaptures, loadCapture } from "./capture.js";
 import { listen } from "./listen.js";
-import { printReport } from "./print.js";
+import { printComparison, printReport } from "./print.js";
 import { replay } from "./replay.js";
 
 const HELP = `hookwhy: find out why a webhook signature does not match
 
   hookwhy verify   check a signature and name the cause when it fails
+  hookwhy compare  show how two copies of a body differ
   hookwhy listen   save webhooks that arrive on 127.0.0.1
+  hookwhy list     show the saved webhooks
   hookwhy replay   send a saved webhook to a local address
   hookwhy fix      print working code for a framework
 
@@ -24,6 +26,7 @@ verify
   -H, --header "N: V"    a request header; repeat as needed
   --signature TEXT       the signature header value, instead of --header
   --timestamp TEXT       the timestamp header value, or the one your code used
+  --id TEXT              the message id header value, for schemes that sign it
   --computed TEXT        the signature your own code calculated
   --tolerance SECONDS    allowed age of the timestamp
   --now SECONDS          pretend this is the current time
@@ -32,11 +35,23 @@ verify
   --full                 print all signed bytes
   --json                 print the result as JSON
 
+compare
+  --sent-file FILE       the body as the sender has it, or - for standard input
+  --received-file FILE   the body as your code got it
+  --capture NAME         a saved request to use as the received body
+  --dir DIR              where the captures are (default .hookwhy)
+  --full                 print every difference, and all of each one
+  --json                 print the result as JSON
+
 listen
   --port N               default 4400
   --dir DIR              where to save requests (default .hookwhy)
   --scheme NAME          with a secret, also check each request as it arrives
   --tolerance SECONDS    allowed age of the timestamp
+
+list
+  --dir DIR              where the captures are (default .hookwhy)
+  --json                 print the list as JSON
 
 replay NAME
   --to URL               where to send it
@@ -53,17 +68,21 @@ secret (verify, listen --scheme, replay --resign)
   --secret-file FILE     read it from a file, byte for byte
   --secret TEXT          visible in your shell history; use for tests only
 
+a second secret (verify), to learn which one signed the request; repeat as needed
+  --other-secret-env NAME   --other-secret-file FILE   --other-secret TEXT
+
 generic scheme
   --algorithm sha1|sha256|sha384|sha512   --encoding hex|base64
   --prefix TEXT          text before the digest, such as sha256=
   --template TEXT        what is signed, such as "{timestamp}.{body}"
-  --signature-header NAME   --timestamp-header NAME
+  --signature-header NAME   --timestamp-header NAME   --id-header NAME
 
 Exit code of verify
   0  the signature matches
   1  it does not match, or the timestamp is outside the allowed window
   2  wrong usage, or a file that cannot be read
   3  cannot check: the signature is missing or cannot be read
+compare exits with 0 when the copies are the same, 1 when they differ.
 replay exits with 0 for a 2xx answer, 1 for any other answer, 2 if it could not send.
 `;
 
@@ -80,7 +99,8 @@ async function main(argv: string[]): Promise<number> {
       scheme: text, "body-file": text, capture: text, header: { type: "string", multiple: true, short: "H" }, signature: text, timestamp: text,
       computed: text, tolerance: text, now: text, fix: text, framework: text, full: flag, json: flag, port: text, dir: text, to: text, resign: flag,
       "allow-remote": flag, "secret-env": text, "secret-file": text, secret: text, algorithm: text, encoding: text, prefix: text, template: text,
-      "signature-header": text, "timestamp-header": text, help: { type: "boolean", short: "h" }, version: flag,
+      "signature-header": text, "timestamp-header": text, "id-header": text, id: text, "sent-file": text, "received-file": text,
+      "other-secret": { type: "string", multiple: true }, "other-secret-env": { type: "string", multiple: true }, "other-secret-file": { type: "string", multiple: true }, help: { type: "boolean", short: "h" }, version: flag,
     },
   });
   const [command, name] = positionals;
@@ -102,6 +122,7 @@ async function main(argv: string[]): Promise<number> {
     template: o.template,
     signatureHeader: o["signature-header"],
     timestampHeader: o["timestamp-header"],
+    idHeader: o["id-header"],
     toleranceSeconds: o.tolerance === undefined ? undefined : whole("--tolerance", o.tolerance),
   };
   const scheme = (id: string | undefined): Scheme => {
@@ -119,6 +140,17 @@ async function main(argv: string[]): Promise<number> {
       return value;
     }
     return o["secret-file"] === undefined ? undefined : readFile(o["secret-file"], "utf8");
+  };
+  /** Each extra secret with words that say where it came from. */
+  const otherSecrets = async (): Promise<{ from: string; value: string }[]> => {
+    const out = (o["other-secret"] ?? []).map((value) => ({ from: "given with --other-secret", value }));
+    for (const name of o["other-secret-env"] ?? []) {
+      const value = process.env[name];
+      if (value === undefined) throw new Usage(`The environment variable ${name} is not set.`);
+      out.push({ from: `from --other-secret-env ${name}`, value });
+    }
+    for (const file of o["other-secret-file"] ?? []) out.push({ from: `from --other-secret-file ${file}`, value: await readFile(file, "utf8") });
+    return out.map((s, i) => ({ ...s, from: out.length > 1 ? `${s.from}, number ${i + 1} of ${out.length}` : s.from }));
   };
   const needSecret = async () => {
     const secret = await readSecret();
@@ -145,8 +177,10 @@ async function main(argv: string[]): Promise<number> {
     const chosen = scheme(o.scheme ?? detectScheme(headers));
     const framework = oneOf("--fix", o.fix, Object.keys(FRAMEWORKS) as Framework[]);
     const input = new Uint8Array(body);
+    const others = await otherSecrets();
     const report = await explain({
-      scheme: chosen.id, secret: await needSecret(), body: input, headers, signature: o.signature, timestamp: o.timestamp, computed: o.computed,
+      scheme: chosen.id, secret: await needSecret(), otherSecrets: others.map((s) => s.value), body: input, headers, signature: o.signature, timestamp: o.timestamp, id: o.id,
+      computed: o.computed,
       now: o.now === undefined ? undefined : whole("--now", o.now),
       toleranceSeconds: generic.toleranceSeconds, generic,
     });
@@ -155,11 +189,39 @@ async function main(argv: string[]): Promise<number> {
       const bytes = (_: string, v: unknown) => (v instanceof Uint8Array ? { base64: toBase64(v) } : v);
       console.log(JSON.stringify({ ...report, scheme: chosen.id, ...(code ? { fix: code } : {}) }, bytes, 2));
     } else {
-      console.log(printReport(report, input, o.full ?? false));
+      const main = o.secret !== undefined ? "given with --secret" : o["secret-env"] !== undefined ? `from --secret-env ${o["secret-env"]}` : `from --secret-file ${o["secret-file"]}`;
+      console.log(printReport(report, input, o.full ?? false, others.length ? [main, ...others.map((s) => s.from)] : []));
       if (code) console.log(`\nWorking code for ${FRAMEWORKS[framework]}:\n\n${code.code}`);
       else if (report.status !== "valid") console.log(`Working code: hookwhy fix --scheme ${chosen.id} --framework express`);
     }
     return report.status === "valid" ? 0 : report.status === "cannot-check" ? 3 : 1;
+  }
+
+  if (command === "compare") {
+    if (o["sent-file"] === undefined) throw new Usage("Add --sent-file with the body as the sender has it.");
+    if ((o["received-file"] === undefined) === (o.capture === undefined)) throw new Usage("Add either --received-file or --capture for the body your code got.");
+    if (o["sent-file"] === "-" && o["received-file"] === "-") throw new Usage("Only one of the two bodies can come from standard input.");
+    const read = async (file: string) => new Uint8Array(file === "-" ? await stdin() : await readFile(file));
+    const sent = await read(o["sent-file"]);
+    const received = o.capture !== undefined ? new Uint8Array(Buffer.from((await loadCapture(dir, o.capture)).bodyBase64, "base64")) : await read(o["received-file"]!);
+    const result = compare(sent, received);
+    if (o.json) console.log(JSON.stringify(result, (_: string, v: unknown) => (v instanceof Uint8Array ? { base64: toBase64(v) } : v), 2));
+    else console.log(printComparison(result, o.full ?? false));
+    return result.same ? 0 : 1;
+  }
+
+  if (command === "list") {
+    const rows = (await listCaptures(dir)).map((c) => {
+      const found = detectScheme(headerMap(c));
+      return { id: c.id, receivedAt: c.receivedAt, method: c.method, path: c.path, bytes: Buffer.from(c.bodyBase64, "base64").length, scheme: found ?? null };
+    });
+    if (o.json) console.log(JSON.stringify(rows, null, 2));
+    else if (!rows.length) console.log(`There are no captures in ${dir}. Run "hookwhy listen" first.`);
+    else {
+      for (const r of rows) console.log(`${r.id}  ${r.receivedAt}  ${r.method} ${r.path}  ${r.bytes} byte${r.bytes === 1 ? "" : "s"}  ${r.scheme ? SCHEMES[r.scheme].name : "sender not recognised"}`);
+      console.log(`\n${rows.length} capture${rows.length === 1 ? "" : "s"} in ${dir}, oldest first. Check one with: hookwhy verify --capture ID --secret-env NAME`);
+    }
+    return 0;
   }
 
   if (command === "fix") {
@@ -205,7 +267,9 @@ async function main(argv: string[]): Promise<number> {
     let replaceHeaders: Record<string, string> | undefined;
     if (o.resign) {
       const signer = scheme(o.scheme ?? detectScheme(headerMap(capture)));
-      replaceHeaders = await sign(signer, await needSecret(), new Uint8Array(Buffer.from(capture.bodyBase64, "base64")));
+      // A signed message id stays the same when a sender tries again, so keep the one that arrived.
+      const id = signer.idHeader ? headerMap(capture)[signer.idHeader] : undefined;
+      replaceHeaders = await sign(signer, await needSecret(), new Uint8Array(Buffer.from(capture.bodyBase64, "base64")), undefined, id);
     }
     const result = await replay(capture, o.to, { allowRemote: o["allow-remote"] ?? false, replaceHeaders });
     console.log(`${capture.id} -> ${o.to}: HTTP ${result.status}`);

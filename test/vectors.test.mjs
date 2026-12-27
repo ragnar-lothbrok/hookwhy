@@ -62,3 +62,42 @@ test("Stripe: the header layout in its docs, with extra entries and two v1 value
   const r = await explain({ scheme: "stripe", secret, body: utf8("{}"), signature, now: t });
   assert.equal(r.status, "valid");
 });
+
+test("Svix: the example in its docs", async () => {
+  const input = {
+    scheme: "svix",
+    secret: "whsec_plJ3nmyCDGBKInavdOK15jsl",
+    body: utf8('{"event_type":"ping","data":{"success":true}}'),
+    headers: { "svix-id": "msg_loFOjxBNrRLzqYUf", "svix-timestamp": "1731705121", "svix-signature": "v1,rAvfW3dJ/X/qxhsaXPOyyCGmRKsaKWcsNccKXlIktD0=" },
+  };
+  assert.equal(detectScheme(input.headers), "svix");
+  assert.equal((await explain({ ...input, now: 1731705121 })).status, "valid");
+  assert.equal((await explain({ ...input, now: 1731705121 + 301 })).status, "outside-tolerance");
+});
+
+test("Standard Webhooks: the example in the tests of its JavaScript library", async () => {
+  // A published test value, not a live secret. It is put together here so that secret scanners leave it alone.
+  const secret = ["whsec", "MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw"].join("_");
+  const headers = { "webhook-id": "msg_p5jXN8AQM9LWM0D4loKWxJek", "webhook-timestamp": "1614265330", "webhook-signature": "v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=" };
+  assert.equal(detectScheme(headers), "standardwebhooks");
+  const r = await explain({ scheme: "standardwebhooks", secret, body: utf8('{"test": 2432232314}'), headers, now: 1614265330 });
+  assert.equal(r.status, "valid");
+  assert.equal(new TextDecoder().decode(r.explanation.signedBytes), 'msg_p5jXN8AQM9LWM0D4loKWxJek.1614265330.{"test": 2432232314}');
+  // The library also takes the secret without whsec_ in front.
+  assert.equal((await explain({ scheme: "standardwebhooks", secret: secret.slice(6), body: utf8('{"test": 2432232314}'), headers, now: 1614265330 })).status, "valid");
+});
+
+test("Paddle: the header layout in its docs", async () => {
+  // Paddle publishes this header but no secret and body to go with it, so it can be read but not matched.
+  const { mac } = await import("./helpers.mjs");
+  const headers = { "Paddle-Signature": "ts=1671552777;h1=eb4d0dc8853be92b7f063b9f3ba5233eb920a09459b6e6b2c26705b4364db151" };
+  assert.equal(detectScheme(headers), "paddle");
+  const read = await explain({ scheme: "paddle", secret: "pdl_ntfset_example_not_a_real_secret", body: utf8("{}"), headers, now: 1671552777 });
+  assert.equal(read.status, "unexplained");
+  assert.equal(new TextDecoder().decode(read.expected.signedBytes), "1671552777:{}");
+  // Two h1 values, as Paddle says it may send while a secret is changed.
+  const secret = "pdl_ntfset_example_not_a_real_secret";
+  const h1 = mac({ key: secret, message: "1671552777:{}" });
+  const r = await explain({ scheme: "paddle", secret, body: utf8("{}"), signature: `ts=1671552777;h1=${"0".repeat(64)};h1=${h1}`, now: 1671552777 });
+  assert.equal(r.status, "valid");
+});

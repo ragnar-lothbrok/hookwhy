@@ -121,7 +121,9 @@ npm unlink -g hookwhy
 - **Shows the signed bytes.** You see the exact bytes that reproduce the signature, with invisible characters spelled out, and the first byte where your body differs.
 - **Checks your own code.** Give it the signature your code calculated and it looks for the mistake in that calculation.
 - **Prints working code** for Express, Fastify, Next.js, AWS Lambda, Flask, Django and FastAPI.
-- **Saves and replays real requests.** `listen` stores webhooks that arrive on 127.0.0.1 with their exact bytes, and `replay` sends one to your local app again.
+- **Saves and replays real requests.** `listen` stores webhooks that arrive on 127.0.0.1 with their exact bytes, `list` shows them, and `replay` sends one to your local app again.
+- **Tells two secrets apart.** After a secret is changed, give it the old and the new one and it says which one signed the request.
+- **Compares two copies of a body.** `compare` lists every byte that differs between the sender's copy and yours, and names the known change that explains it. No secret needed.
 - **Works in three ways:** a [web page](https://ragnar-lothbrok.github.io/hookwhy/), a command line tool, and a [JavaScript module](#use-it-from-code).
 
 Reference pages for the command line, the file formats and the module are in [`docs/`](docs/). They are published next to the web page, at https://ragnar-lothbrok.github.io/hookwhy/docs/.
@@ -153,7 +155,57 @@ hookwhy verify --capture latest --secret-env SLACK_SIGNING_SECRET
 
 `listen` accepts connections on 127.0.0.1 only. To get a provider's requests there, use a tunnel or the provider's own forwarding tool. Each request is saved in `.hookwhy/` with its exact body and headers, in a file only you can read. Webhooks can hold personal data, so keep that folder out of git.
 
-`replay` sends the same bytes and headers. It refuses any address that is not on your computer unless you add `--allow-remote`. Stripe and Slack signatures are too old after five minutes; `--resign` signs the request again with the current time.
+`replay` sends the same bytes and headers. It refuses any address that is not on your computer unless you add `--allow-remote`. Signatures with a timestamp are too old after five minutes, or five seconds for Paddle; `--resign` signs the request again with the current time. A signed message id is kept as it arrived.
+
+`hookwhy list` shows what is saved, oldest first, with the sender each request seems to come from:
+
+```
+20261227T053814Z-31096e  2026-12-27T05:38:14.190Z  POST /hook  1 byte  GitHub
+20261227T053814Z-dd6603  2026-12-27T05:38:14.204Z  POST /other  2 bytes  sender not recognised
+```
+
+The web page can load one of these files too: open "Load a request saved by hookwhy listen". It fills in the sender, the headers and the body. The file holds no secret, so you still type that.
+
+### The secret was changed, and I have both
+
+```bash
+hookwhy verify --body-file body.txt --secret-env NEW_SECRET --other-secret-env OLD_SECRET \
+  -H "X-Hub-Signature-256: sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17"
+```
+
+```
+GitHub: NO MATCH as given. Found what reproduces the signature:
+  Signed with: other secret 1 (from --other-secret-env OLD_SECRET)
+
+* Another secret signed this request
+  Reproduced with: other secret 1 used as the key, not the main secret
+```
+
+The main secret is the one your code uses. The others are tried only when the main one explains nothing, so a request the main secret signed still reports a match. The secrets themselves are never printed.
+
+### See how two copies of a body differ
+
+Some senders show the body they sent in a delivery log. Save it, and compare it with the body your code got:
+
+```bash
+hookwhy compare --sent-file sent.txt --received-file received.txt
+```
+
+```
+Sender's copy: 13 bytes. Your copy: 14 bytes.
+DIFFERENT in 1 place.
+
+At byte 13 of the sender's copy, byte 13 of yours:
+  sender: (nothing)
+  yours:  \n
+
+A known change explains all of it:
+
+* Line endings or whitespace at the edges changed
+  The sender's copy is your copy with: the trailing newline removed
+```
+
+Use `--capture latest` in place of `--received-file` to compare with a request saved by `listen`. When no known change turns one copy into the other, it says so and still lists the differences.
 
 ### Get code that works
 
@@ -193,10 +245,11 @@ Run `hookwhy --help` for the same list.
 | `--capture NAME` | A saved request in place of `--body-file` and the headers: an id, a file, or `latest`. |
 | `-H`, `--header "Name: value"` | A request header. Repeat it as needed. |
 | `--signature TEXT` | The signature header value, in place of `--header`. Add `--scheme`, because there is no header name to go by. |
-| `--timestamp TEXT` | The timestamp header value (Slack, generic). For Stripe, the timestamp your code used, if it is not the one in the header. |
+| `--timestamp TEXT` | The timestamp header value, in place of `--header`. For Stripe and Paddle, the timestamp your code used, if it is not the one in the signature header. |
+| `--id TEXT` | The message id header value, in place of `--header`. Standard Webhooks and Svix sign the id with the body. |
 | `--computed TEXT` | The signature your own code calculated. |
-| `--scheme NAME` | `stripe`, `github`, `shopify`, `razorpay`, `slack` or `generic`. Found from the headers when left out, except for `generic`. |
-| `--tolerance SECONDS` | Allowed age of the timestamp. The default is 300 for Stripe and Slack, and no limit for generic. |
+| `--scheme NAME` | `stripe`, `github`, `shopify`, `razorpay`, `slack`, `standardwebhooks`, `svix`, `paddle` or `generic`. Found from the headers when left out, except for `generic`. |
+| `--tolerance SECONDS` | Allowed age of the timestamp. The default is 300, except 5 for Paddle and no limit for generic. |
 | `--now SECONDS` | Check as if this were the current time, in Unix seconds. Useful for old requests. |
 | `--fix FRAMEWORK` | Also print working code. Takes the same names as `hookwhy fix --framework`. |
 | `--full` | Print all signed bytes. Long bodies are cut at 600 bytes otherwise. |
@@ -204,6 +257,17 @@ Run `hookwhy --help` for the same list.
 | `--dir DIR` | Where the captures are. The default is `.hookwhy`. |
 
 With `--json`, `status` is `valid`, `outside-tolerance`, `explained`, `unexplained` or `cannot-check`. The causes are in `explanation.causes`, and bytes are given as `{"base64": "..."}`. The secret is not printed.
+
+### compare
+
+| Option | Meaning |
+| --- | --- |
+| `--sent-file FILE` | The body as the sender has it. Use `-` for standard input. |
+| `--received-file FILE` | The body as your code got it. |
+| `--capture NAME` | A saved request to use as the received body, in place of `--received-file`: an id, a file, or `latest`. |
+| `--full` | Print every difference and all of each one. Otherwise the first 20 are shown, each cut at 80 bytes. |
+| `--json` | Print the result as JSON. |
+| `--dir DIR` | Where the captures are. The default is `.hookwhy`. |
 
 ### listen
 
@@ -213,6 +277,13 @@ With `--json`, `status` is `valid`, `outside-tolerance`, `explained`, `unexplain
 | `--dir DIR` | Where to save requests. The default is `.hookwhy`. |
 | `--scheme NAME` | Also check each request as it arrives. Needs a secret. |
 | `--tolerance SECONDS` | Allowed age of the timestamp for that check. |
+
+### list
+
+| Option | Meaning |
+| --- | --- |
+| `--dir DIR` | Where the captures are. The default is `.hookwhy`. |
+| `--json` | Print the list as JSON: `id`, `receivedAt`, `method`, `path`, `bytes` and `scheme` for each capture. |
 
 ### replay NAME
 
@@ -241,6 +312,16 @@ Give it in one of these ways to `verify`, `listen --scheme` and `replay --resign
 | `--secret-file FILE` | Read it from a file, byte for byte, so a newline at the end counts. |
 | `--secret TEXT` | Give it directly. It ends up in your shell history, so use it for tests only. |
 
+`verify` also takes other secrets that may have signed the request, such as the one from before a change. Each option can be repeated.
+
+| Option | Meaning |
+| --- | --- |
+| `--other-secret-env NAME` | Read another secret from an environment variable. |
+| `--other-secret-file FILE` | Read another secret from a file, byte for byte. |
+| `--other-secret TEXT` | Give another secret directly. For tests only, as with `--secret`. |
+
+The output numbers them in this order: those given with `--other-secret`, then `--other-secret-env`, then `--other-secret-file`. It also says where each came from.
+
 ### Generic scheme
 
 These apply wherever `--scheme generic` is used.
@@ -250,20 +331,23 @@ These apply wherever `--scheme generic` is used.
 | `--algorithm NAME` | `sha1`, `sha256`, `sha384` or `sha512` | `sha256` |
 | `--encoding NAME` | `hex` or `base64` | `hex` |
 | `--prefix TEXT` | Text in front of the digest, such as `sha256=` | none |
-| `--template TEXT` | What is signed. Must contain `{body}` once, and may contain `{timestamp}`. | `{body}` |
+| `--template TEXT` | What is signed. Must contain `{body}` once, and may contain `{timestamp}` and `{id}`. | `{body}` |
 | `--signature-header NAME` | The header that carries the signature | `X-Signature` |
 | `--timestamp-header NAME` | The header that carries the timestamp | none |
+| `--id-header NAME` | The header that carries the message id, for a template with `{id}` | none |
 
 `--help` and `--version` work on their own.
 
 ## Exit codes
 
-| Code | `verify` | `replay` |
-| --- | --- | --- |
-| 0 | The signature matches | The server answered with a 2xx status |
-| 1 | It does not match, or the timestamp is outside the allowed window | The server gave another status |
-| 2 | Wrong usage, or a file that cannot be read | Wrong usage, a refused address, or no connection |
-| 3 | Cannot check: the signature is missing or cannot be read | not used |
+| Code | `verify` | `compare` | `replay` |
+| --- | --- | --- | --- |
+| 0 | The signature matches | The two copies are the same | The server answered with a 2xx status |
+| 1 | It does not match, or the timestamp is outside the allowed window | The copies differ | The server gave another status |
+| 2 | Wrong usage, or a file that cannot be read | Wrong usage, or a file that cannot be read | Wrong usage, a refused address, or no connection |
+| 3 | Cannot check: the signature is missing or cannot be read | not used | not used |
+
+`verify` exits with 1 when one of the other secrets signed the request, because the main secret did not. `list` and `fix` exit with 0, or 2 for wrong usage.
 
 ## Use it from code
 
@@ -289,7 +373,7 @@ console.log(report.status); // "explained"
 console.log(report.explanation.causes[0].change); // "the trailing newline removed"
 ```
 
-`explain` takes the same inputs as `verify`: `scheme`, `secret`, `body`, `headers`, `signature`, `timestamp`, `computed`, `now`, `toleranceSeconds`, and `generic` with the settings above. `snippet`, `sign`, `detectScheme` and `resolveScheme` are exported as well. This is version 0.1, so names may still change. Use it in tests and debugging tools, not to accept requests in production.
+`explain` takes the same inputs as `verify`: `scheme`, `secret`, `otherSecrets`, `body`, `headers`, `signature`, `timestamp`, `id`, `computed`, `now`, `toleranceSeconds`, and `generic` with the settings above. `compare(sent, received)` is the body comparison; it takes two `Uint8Array` values and needs no secret. `snippet`, `sign`, `detectScheme` and `resolveScheme` are exported as well. This is version 0.1, so names may still change. Use it in tests and debugging tools, not to accept requests in production.
 
 ## Supported schemes
 
@@ -300,16 +384,21 @@ console.log(report.explanation.causes[0].change); // "the trailing newline remov
 | Shopify | `X-Shopify-Hmac-Sha256` or `Shopify-Hmac-Sha256` | `{body}` | base64 | [Webhooks](https://shopify.dev/docs/apps/build/webhooks/verify-deliveries), [Events](https://shopify.dev/docs/apps/build/events/verify-deliveries) |
 | Razorpay | `X-Razorpay-Signature` | `{body}` | hex | [Razorpay](https://razorpay.com/docs/webhooks/validate-test/) |
 | Slack | `X-Slack-Signature` | `v0:{timestamp}:{body}` | hex, after `v0=` | [Slack](https://docs.slack.dev/authentication/verifying-requests-from-slack) |
+| Standard Webhooks | `Webhook-Signature`, with `Webhook-Id` and `Webhook-Timestamp` | `{id}.{timestamp}.{body}` | base64, after `v1,` | [Specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md), [GitLab](https://docs.gitlab.com/user/project/integrations/webhooks/) |
+| Svix | `Svix-Signature`, with `Svix-Id` and `Svix-Timestamp` | `{id}.{timestamp}.{body}` | base64, after `v1,` | [Svix](https://docs.svix.com/receiving/verifying-payloads/how-manual) |
+| Paddle | `Paddle-Signature` | `{timestamp}:{body}` | hex, after `h1=` | [Paddle](https://developer.paddle.com/webhooks/signature-verification) |
 | Generic | you choose | you choose | hex or base64 | HMAC with SHA-1, 256, 384 or 512 |
 
 All of the named providers use HMAC-SHA256.
 
+Standard Webhooks and Svix do not use the text of the secret as the key. The key is the secret with `whsec_` removed and the rest decoded from base64. Their header can hold several entries separated by spaces; hookwhy checks every `v1` entry. Use `standardwebhooks` for any sender that follows that specification, including a GitLab webhook that has a signing token.
+
 ## Causes it can find
 
 - **Body:** JSON parsed and written again (spacing, indentation, escapes, sorted keys), newlines added, lost or converted, character set changes, a byte order mark, base64 or double-encoded bodies, form fields encoded again, an empty body, `[object Object]`.
-- **Secret:** extra or missing whitespace, quotes, a variable name left in front, the `whsec_` prefix added or removed, decoding that should not happen, an empty or `undefined` secret.
+- **Secret:** extra or missing whitespace, quotes, a variable name left in front, the `whsec_` prefix added or removed, decoding that should not happen, a base64 secret used as text where the decoded bytes are the key, an empty or `undefined` secret, and another secret that you also gave, such as the one from before a change.
 - **Signature:** hex and base64 mixed up, upper-case hex, a missing or extra prefix, the old GitHub SHA-1 header, Stripe's `v0` value, another hash algorithm.
-- **Timestamp:** expired or in the future, milliseconds, your own clock (up to five minutes off), a time taken from the body, a missing timestamp or separator.
+- **Timestamp and message:** expired or in the future, milliseconds, your own clock (up to five minutes off), a time taken from the body, a missing timestamp or separator, a message id left out.
 
 It looks for one cause first, then two together. How the signature is written and an expired timestamp are found on top of those.
 
@@ -320,7 +409,10 @@ It looks for one cause first, then two together. How the signature is written an
 - A reproduced cause tells you which change explains the signature. It does not tell you which line or proxy made that change.
 - When two changes give the same bytes, it shows one and lists the other.
 - For bodies over 1 MB it looks for one cause only.
-- Schemes that use public keys, such as Discord or PayPal, are not supported.
+- Schemes that use public keys, such as Discord or PayPal, are not supported. That includes the `v2a` entries of Standard Webhooks; hookwhy says so when a header has only those.
+- Twilio is not supported. It signs the full address and the sorted form fields, not the body bytes, so it needs other inputs and other causes.
+- GitLab's older secret token (`X-Gitlab-Token`) is a plain value, not a signature, so there is nothing to explain. hookwhy says so when it sees one.
+- `compare` lines the two copies up byte by byte. When they differ in more than 1,000 bytes (100 for copies over 200 KB together), it shows the whole stretch that differs as one block. It names a known change only when that change gives exactly the other copy.
 - Stripe may add `secret` and `payload` entries to its header. They are not signed, so hookwhy uses them as hints only.
 - Pasting a body into the web page turns CRLF into LF. Use a file or base64 when exact bytes matter.
 
@@ -328,7 +420,7 @@ It looks for one cause first, then two together. How the signature is written an
 
 - hookwhy does not talk to any provider. It has no accounts, keys or network calls of its own.
 - The signature rules come from each provider's public docs, linked in the table above. The tests use the examples those docs publish, where they exist.
-- Stripe and Shopify publish no complete example with a secret, so their tests use signatures made locally in the way their docs describe. Nothing has been checked against live deliveries from any provider.
+- Stripe, Shopify and Paddle publish no complete example with a secret, so their tests use signatures made locally in the way their docs describe. Svix is tested with the example in its docs, and Standard Webhooks with the example in the tests of its JavaScript library. Nothing has been checked against live deliveries from any provider, GitLab included.
 - `replay --resign` and the examples on the web page sign requests locally with the secret you give. That is the same calculation the provider does, but it is not the provider signing.
 - The printed framework code is run inside the real frameworks in the tests. It is a starting point for your handler, not a maintained library.
 
@@ -338,9 +430,26 @@ There is no configuration file and no environment variable that hookwhy reads on
 
 ## Privacy
 
-The web page is one HTML file with its script and style inside. Its content security policy allows only that script and blocks requests made by code. The secret is not stored or put in the address, and the fields are cleared when you leave. You can save the page and use it offline. GitHub Pages hosts it, so GitHub sees the page visit itself.
+The web page is one HTML file with its script and style inside. Its content security policy allows only that script and blocks requests made by code. The secret is not stored or put in the address, and the fields are cleared when you leave. A capture file you load is read in the page and handled the same way. You can save the page and use it offline. GitHub Pages hosts it, so GitHub sees the page visit itself.
 
 On the command line, prefer `--secret-env` or `--secret-file`. A secret passed with `--secret` ends up in your shell history.
+
+## Decisions made for the owner to confirm
+
+These were chosen while building, each the cautious option. Any of them is easy to change.
+
+| Decision | What was chosen | Other options |
+| --- | --- | --- |
+| Which senders to add | Standard Webhooks (which also covers GitLab signing tokens), Svix and Paddle. | Twilio was left out: it signs the address and form fields, so it needs its own inputs and causes. |
+| Paddle's time window | 5 seconds, the limit Paddle's own libraries use. An older saved request reports "match, but too old" unless you pass `--tolerance` or `--now`. | 300 seconds, like the other senders. |
+| Names | Commands `compare` and `list`. Options `--sent-file`, `--received-file`, `--other-secret`, `--other-secret-env`, `--other-secret-file`, `--id`, `--id-header`. Scheme ids `standardwebhooks`, `svix`, `paddle`. | Any other names; they are in one place, `src/cli/main.ts` and `src/core/schemes.ts`. |
+| Result when another secret signed the request | "NO MATCH as given" with the cause "Another secret signed this request", exit code 1, because the main secret is the one your code uses. | A match with exit code 0. |
+| When the other secrets are tried | Only after the main secret explains nothing. | Always, reporting every secret that fits. |
+| Exit codes of `compare` | 0 for the same, 1 for different, like `diff`. | Always 0. |
+| Whitespace around a Standard Webhooks or Svix secret | Ignored, as their libraries do. A secret that is not base64 is used as text, with a note saying so. | Treat the whitespace as a cause. |
+| Loading a capture in the web page | The file is read in the page, fills in everything except the secret, and is not kept. | Leave captures to the command line only. |
+| How far `compare` lines copies up | Up to 1,000 differing bytes, then one block. | A higher limit, at the cost of speed on large bodies. |
+| `replay --resign` and message ids | The id that arrived is kept, as a sender does when it tries again. | A new id for each replay. |
 
 ## Development
 
@@ -367,8 +476,8 @@ GitHub Actions installs them and runs everything on Node 22 and 24 for each push
 
 | Path | What is in it |
 | --- | --- |
-| `src/core/` | The search: schemes, the changes it tries, the report, the framework code. No runtime dependencies. |
-| `src/cli/` | The command line tool: options, the local listener, capture files, replay. |
+| `src/core/` | The search: schemes, the changes it tries, the report, the body comparison, the framework code. No runtime dependencies. |
+| `src/cli/` | The command line tool: options, the local listener, capture files, the list, replay. |
 | `web/` | Source of the web page. `npm run build:web` turns it into one file, `site/index.html`. |
 | `docs/` | The reference pages. Plain HTML and CSS, copied to `site/docs/` by the build. |
 | `scripts/` | `build-web.mjs` builds `site/`. `serve-site.mjs` serves it on 127.0.0.1 for `npm run serve`. |

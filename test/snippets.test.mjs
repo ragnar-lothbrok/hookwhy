@@ -5,7 +5,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
 import { promisify } from "node:util";
 import { FRAMEWORKS, resolveScheme, snippet } from "../dist/core/index.js";
-import { headersFor, SCHEMES, SECRETS } from "./helpers.mjs";
+import { headersFor, SCHEMES, SECRETS, TIMED, WITH_ID } from "./helpers.mjs";
 
 // Runs the printed code as it is, inside the real frameworks.
 const dir = new URL("../node_modules/.cache/hookwhy-test/", import.meta.url);
@@ -13,12 +13,13 @@ await rm(dir, { recursive: true, force: true });
 await mkdir(dir, { recursive: true });
 after(() => rm(dir, { recursive: true, force: true }));
 
-const ENV = { stripe: "STRIPE_WEBHOOK_SECRET", github: "GITHUB_WEBHOOK_SECRET", shopify: "SHOPIFY_CLIENT_SECRET", razorpay: "RAZORPAY_WEBHOOK_SECRET", slack: "SLACK_SIGNING_SECRET", generic: "WEBHOOK_SECRET" };
+const ENV = { stripe: "STRIPE_WEBHOOK_SECRET", github: "GITHUB_WEBHOOK_SECRET", shopify: "SHOPIFY_CLIENT_SECRET", razorpay: "RAZORPAY_WEBHOOK_SECRET", slack: "SLACK_SIGNING_SECRET", standardwebhooks: "STANDARD_WEBHOOKS_SECRET", svix: "SVIX_WEBHOOK_SECRET", paddle: "PADDLE_WEBHOOK_SECRET", generic: "WEBHOOK_SECRET" };
 const BODY = '{ "name": "Zoë",\r\n "n": 1.0 }\n';
-const now = Math.floor(Date.now() / 1000);
+assert.deepEqual(Object.keys(ENV), SCHEMES);
 for (const [scheme, name] of Object.entries(ENV)) process.env[name] = SECRETS[scheme];
 
-function requests(scheme) {
+// Signed with the time of the call. Paddle allows only 5 seconds, so ask for the list just before sending.
+function requests(scheme, now = Math.floor(Date.now() / 1000)) {
   const good = headersFor(scheme, BODY, { t: now });
   const list = [
     ["good", good, BODY, 200],
@@ -26,9 +27,22 @@ function requests(scheme) {
     ["wrong secret", headersFor(scheme, BODY, { t: now, key: "other" }), BODY, 401],
     ["no headers", {}, BODY, 401],
   ];
-  if (scheme === "stripe" || scheme === "slack") {
+  if (TIMED.includes(scheme)) {
+    const [timeHeader] = Object.keys(good).filter((name) => name.endsWith("Timestamp"));
+    const odd = { stripe: { "Stripe-Signature": "t=abc,v1=abc" }, paddle: { "Paddle-Signature": "ts=abc;h1=abc" } }[scheme] ?? { ...good, [timeHeader]: "abc" };
     list.push(["expired", headersFor(scheme, BODY, { t: now - 900 }), BODY, 401]);
-    list.push(["odd timestamp", scheme === "stripe" ? { "Stripe-Signature": "t=abc,v1=abc" } : { ...good, "X-Slack-Request-Timestamp": "abc" }, BODY, 401]);
+    list.push(["from the future", headersFor(scheme, BODY, { t: now + 900 }), BODY, 401]);
+    list.push(["odd timestamp", odd, BODY, 401]);
+  }
+  if (WITH_ID.includes(scheme)) {
+    const [idHeader] = Object.keys(good).filter((name) => name.endsWith("Id"));
+    const [signatureHeader] = Object.keys(good).filter((name) => name.endsWith("Signature"));
+    const { [idHeader]: _, ...noId } = good;
+    list.push(["other message id", { ...good, [idHeader]: "msg_other" }, BODY, 401]);
+    list.push(["no message id", noId, BODY, 401]);
+    // A sender that is changing its secret sends one entry for each secret.
+    list.push(["two entries, second is right", { ...good, [signatureHeader]: `v1,${"A".repeat(43)}= ${good[signatureHeader]}` }, BODY, 200]);
+    list.push(["only an entry of another kind", { ...good, [signatureHeader]: good[signatureHeader].replace("v1,", "v2a,") }, BODY, 401]);
   }
   return list.map(([name, headers, body, status]) => ({ name, headers: { "Content-Type": "application/json", ...headers }, body, status }));
 }
@@ -111,8 +125,11 @@ for (const framework of Object.keys(DRIVERS)) {
     await Promise.all(
       SCHEMES.map(async (scheme) => {
         const file = new URL(`${framework}_${scheme}.py`, dir).pathname;
-        const list = requests(scheme);
-        const code = `${snippet(resolveScheme(scheme), framework).code}\n\nimport json, sys\n${DRIVERS[framework]}\nprint(json.dumps([send(q) for q in json.loads(sys.argv[1])]))\n`;
+        // Python takes a while to start, so the printed code is given the clock the requests were signed with.
+        const at = Math.floor(Date.now() / 1000);
+        const list = requests(scheme, at);
+        const clock = TIMED.includes(scheme) ? `\nimport time\ntime.time = lambda: ${at}.0\n` : "";
+        const code = `${snippet(resolveScheme(scheme), framework).code}\n${clock}\nimport json, sys\n${DRIVERS[framework]}\nprint(json.dumps([send(q) for q in json.loads(sys.argv[1])]))\n`;
         await writeFile(file, code);
         const { stdout } = await promisify(execFile)(python, [file, JSON.stringify(list)]);
         assert.deepEqual(JSON.parse(stdout.trim().split("\n").at(-1)), list.map((q) => q.status), scheme);
@@ -122,6 +139,7 @@ for (const framework of Object.keys(DRIVERS)) {
 }
 
 test("a generic template with text around the body", async () => {
+  const now = Math.floor(Date.now() / 1000);
   const scheme = resolveScheme("generic", { template: 'a`$"{timestamp}\\{body}|end', timestampHeader: "X-Time", toleranceSeconds: 60 });
   const { mac } = await import("./helpers.mjs");
   const signature = mac({ key: SECRETS.generic, message: `a\`$"${now}\\hi|end` });

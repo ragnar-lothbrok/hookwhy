@@ -1,7 +1,14 @@
 import type { Algorithm } from "./hmac.js";
 
 export type Encoding = "hex" | "base64";
-export type SchemeId = "stripe" | "github" | "shopify" | "razorpay" | "slack" | "generic";
+export type SchemeId = "stripe" | "github" | "shopify" | "razorpay" | "slack" | "standardwebhooks" | "svix" | "paddle" | "generic";
+
+/** How the signature header is laid out when it holds more than one digest. */
+export type HeaderLayout =
+  /** name=value pairs, as in "t=1700000000,v1=abc". */
+  | { kind: "pairs"; separator: string; timestamp: string; signature: string }
+  /** Entries separated by spaces, each a version, a comma and the digest, as in "v1,abc". */
+  | { kind: "list"; version: string };
 
 export interface Scheme {
   id: SchemeId;
@@ -11,11 +18,17 @@ export interface Scheme {
   /** Other headers the same provider sends that people pick up by mistake or by design. */
   otherHeaders: { name: string; algorithm?: Algorithm; mistake: boolean }[];
   timestampHeader?: string;
+  /** The header with the message id, for schemes that sign the id as well. */
+  idHeader?: string;
+  /** Left out when the header value is the digest and nothing else. */
+  layout?: HeaderLayout;
+  /** "base64": the key is the secret decoded from base64, after whsec_ is removed. Otherwise the text of the secret. */
+  secretKey?: "base64";
   algorithm: Algorithm;
   encoding: Encoding;
   /** Text in front of the digest, for example "sha256=". */
   prefix: string;
-  /** What is signed. {timestamp} and {body} are filled in with the exact bytes. */
+  /** What is signed. {id}, {timestamp} and {body} are filled in with the exact bytes. */
   template: string;
   toleranceSeconds?: number;
   secretName: string;
@@ -31,6 +44,7 @@ export const SCHEMES: Record<SchemeId, Scheme> = {
     ],
     signatureHeader: "stripe-signature",
     otherHeaders: [],
+    layout: { kind: "pairs", separator: ",", timestamp: "t", signature: "v1" },
     algorithm: "sha256",
     encoding: "hex",
     prefix: "",
@@ -101,6 +115,57 @@ export const SCHEMES: Record<SchemeId, Scheme> = {
     toleranceSeconds: 300,
     secretName: "the app's signing secret, not a bot token or client secret",
   },
+  standardwebhooks: {
+    id: "standardwebhooks",
+    name: "Standard Webhooks",
+    docs: [
+      { label: "Standard Webhooks specification", url: "https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md" },
+      { label: "GitLab: webhook signing token", url: "https://docs.gitlab.com/user/project/integrations/webhooks/" },
+    ],
+    signatureHeader: "webhook-signature",
+    otherHeaders: [],
+    timestampHeader: "webhook-timestamp",
+    idHeader: "webhook-id",
+    layout: { kind: "list", version: "v1" },
+    secretKey: "base64",
+    algorithm: "sha256",
+    encoding: "base64",
+    prefix: "",
+    template: "{id}.{timestamp}.{body}",
+    toleranceSeconds: 300,
+    secretName: "the signing secret, which starts with whsec_",
+  },
+  svix: {
+    id: "svix",
+    name: "Svix",
+    docs: [{ label: "Verifying webhooks manually", url: "https://docs.svix.com/receiving/verifying-payloads/how-manual" }],
+    signatureHeader: "svix-signature",
+    otherHeaders: [],
+    timestampHeader: "svix-timestamp",
+    idHeader: "svix-id",
+    layout: { kind: "list", version: "v1" },
+    secretKey: "base64",
+    algorithm: "sha256",
+    encoding: "base64",
+    prefix: "",
+    template: "{id}.{timestamp}.{body}",
+    toleranceSeconds: 300,
+    secretName: "the endpoint's signing secret, which starts with whsec_",
+  },
+  paddle: {
+    id: "paddle",
+    name: "Paddle",
+    docs: [{ label: "Verify webhook signatures", url: "https://developer.paddle.com/webhooks/signature-verification" }],
+    signatureHeader: "paddle-signature",
+    otherHeaders: [],
+    layout: { kind: "pairs", separator: ";", timestamp: "ts", signature: "h1" },
+    algorithm: "sha256",
+    encoding: "hex",
+    prefix: "",
+    template: "{timestamp}:{body}",
+    toleranceSeconds: 5,
+    secretName: "the notification destination's secret key, which starts with pdl_ntfset_",
+  },
   generic: {
     id: "generic",
     name: "Generic HMAC",
@@ -122,6 +187,7 @@ export interface GenericOptions {
   template?: string;
   signatureHeader?: string;
   timestampHeader?: string;
+  idHeader?: string;
   toleranceSeconds?: number;
 }
 
@@ -134,6 +200,7 @@ export function resolveScheme(id: SchemeId, generic: GenericOptions = {}): Schem
   if (scheme.template.split("{body}").length !== 2) throw new Error("The template must contain {body} exactly once.");
   scheme.signatureHeader = scheme.signatureHeader.toLowerCase();
   if (scheme.timestampHeader) scheme.timestampHeader = scheme.timestampHeader.toLowerCase();
+  if (scheme.idHeader) scheme.idHeader = scheme.idHeader.toLowerCase();
   return scheme;
 }
 

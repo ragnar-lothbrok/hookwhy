@@ -65,7 +65,12 @@ export function adviceFor(id: CauseId, direction: Direction, scheme: Scheme): Ad
       return {
         title: "The start of the secret is wrong",
         meaning: pick("The signature matches with a different start to the secret.", "Your code added or removed text at the start of the secret."),
-        fix: scheme.id === "stripe" ? "Use the whole signing secret as the key, including whsec_." : "Use the secret exactly as the provider shows it, without a variable name or an added prefix.",
+        fix:
+          scheme.id === "stripe"
+            ? "Use the whole signing secret as the key, including whsec_."
+            : scheme.secretKey === "base64"
+              ? "Remove whsec_ from the secret and decode the rest from base64. Those bytes are the key."
+              : "Use the secret exactly as the provider shows it, without a variable name or an added prefix.",
       };
     case "secret-quotes":
       return {
@@ -77,7 +82,21 @@ export function adviceFor(id: CauseId, direction: Direction, scheme: Scheme): Ad
       return {
         title: "The secret was decoded or encoded first",
         meaning: pick("The sender used a decoded or encoded form of the secret as the key.", "Your code decoded or encoded the secret before using it as the key."),
-        fix: scheme.id === "generic" ? "Check in the provider's docs whether the key is the text of the secret or its decoded bytes, and use that." : `${scheme.name} uses the text of the secret as the key. Pass it as UTF-8 text without decoding it.`,
+        fix:
+          scheme.id === "generic"
+            ? "Check in the provider's docs whether the key is the text of the secret or its decoded bytes, and use that."
+            : scheme.secretKey === "base64"
+              ? `${scheme.name} uses the decoded bytes as the key. Remove whsec_ from the secret and decode the rest from base64.`
+              : `${scheme.name} uses the text of the secret as the key. Pass it as UTF-8 text without decoding it.`,
+      };
+    case "secret-other":
+      return {
+        title: "Another secret signed this request",
+        meaning: pick(
+          "The sender signed with one of the other secrets you gave, not the main one. This is normal for a while after a secret is changed. It also happens when test and live secrets, or the secrets of two endpoints, are mixed up.",
+          "Your code used one of the other secrets you gave, not the main one.",
+        ),
+        fix: "Give your code the secret that matched. While a secret is being changed, accept a signature made with the old or the new one.",
       };
     case "secret-missing":
       return {
@@ -96,8 +115,10 @@ export function adviceFor(id: CauseId, direction: Direction, scheme: Scheme): Ad
         title: "The wrong part of the header was used",
         meaning: pick("The digest is right, but the text given is not the value the scheme says to compare.", "Your code calculates the right digest, but not in the form the header uses."),
         fix:
-          scheme.id === "stripe"
-            ? "Split the Stripe-Signature header on commas, take the t value and every v1 value, and compare your hex digest with each v1 value."
+          scheme.layout?.kind === "pairs"
+            ? `Split the ${scheme.signatureHeader} header on "${scheme.layout.separator}", take the ${scheme.layout.timestamp} value and every ${scheme.layout.signature} value, and compare your ${scheme.encoding} digest with each ${scheme.layout.signature} value.`
+            : scheme.layout
+              ? `Split the ${scheme.signatureHeader} header on spaces, take each entry that starts with ${scheme.layout.version} and a comma, and compare your ${scheme.encoding} digest with the text after the comma.`
             : scheme.prefix
               ? `Compare with the ${scheme.signatureHeader} header, and put ${scheme.prefix} in front of your digest first.`
               : `Compare with the whole ${scheme.signatureHeader} header value and nothing else.`,
@@ -119,8 +140,8 @@ export function adviceFor(id: CauseId, direction: Direction, scheme: Scheme): Ad
         title: "The wrong timestamp was used",
         meaning: pick("The signature matches with a different timestamp from the one in the request.", "Your code signed a different timestamp from the one in the request."),
         fix:
-          scheme.id === "stripe"
-            ? "Use the t value from the Stripe-Signature header as text, exactly as it arrived."
+          scheme.layout?.kind === "pairs"
+            ? `Use the ${scheme.layout.timestamp} value from the ${scheme.signatureHeader} header as text, exactly as it arrived.`
             : `Use the ${scheme.timestampHeader ?? "timestamp"} header as text, exactly as it arrived. Do not use the current time or a time from the body.`,
       };
     case "message-format":
