@@ -46,6 +46,7 @@
 <p>Standard Webhooks and Svix use a decoded key: the secret with <code>whsec_</code> removed and the rest decoded from base64. Use Standard Webhooks for any sender that follows that specification, including a GitLab webhook with a signing token. Timestamps may be 5 minutes old, or 5 seconds for Paddle, which is the limit its own libraries use.</p>
 
 <h2>How the parts fit</h2>
+<p>The <a href="https://github.com/ragnar-lothbrok/hookwhy#architecture-and-design">Architecture and design</a> section of the README has the architecture diagram, the main flows, the data model and the design decisions.</p>
 <ol class="flow">
 <li><strong>Input</strong><br>Secret, raw body, headers. From the web page, the command line, or a saved capture.</li>
 <li><strong>Core</strong><br>Reads the signature, then tries changes to the body, secret, message and timestamp.</li>

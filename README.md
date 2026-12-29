@@ -24,6 +24,248 @@ First difference from the body you gave, at byte 1:
 
 If nothing reproduces the signature, it says so and lists what is left to check, such as a wrong secret. It never names a cause it has not reproduced.
 
+## Architecture and design
+
+hookwhy has no server and no database. One core module does the work, and it runs in two places: inside the web page in your browser, and inside the command line tool on your computer.
+
+### Architecture
+
+```mermaid
+flowchart LR
+  subgraph browser["Your browser"]
+    page["Web page: one HTML file"]
+    pagecore["Core, bundled into the page"]
+    page --> pagecore
+  end
+
+  subgraph computer["Your computer"]
+    cli["Command line tool"]
+    core["Core module"]
+    listener["listen: local server on 127.0.0.1"]
+    captures[("Capture files in .hookwhy")]
+    app["Your local app"]
+    cli --> core
+    cli --> listener
+    listener -->|"writes one file per request"| captures
+    cli -->|"verify, compare, list and replay read"| captures
+    cli -->|"replay sends a saved request"| app
+  end
+
+  subgraph outside["Outside the project"]
+    provider["Webhook sender, through your own tunnel"]
+    actions["GitHub Actions"]
+    pages["GitHub Pages"]
+  end
+
+  provider -->|"POST"| listener
+  actions -->|"tests, then publishes site"| pages
+  pages -->|"serves the page and docs once"| page
+  captures -.->|"a file you pick by hand"| page
+```
+
+Nothing leaves the browser. The page's security policy has `default-src 'none'` and `connect-src 'none'`, so its code cannot make a request, and the page keeps nothing in storage. The only arrow into the page after it loads is a file you choose yourself.
+
+| Part | What it does | Code |
+| --- | --- | --- |
+| Core module | Reads the signature, tries the known changes, compares HMACs, builds the report, compares two bodies, writes the framework code. Uses Web Crypto, so the same code runs in Node and in the browser. No runtime dependencies. | `src/core/` |
+| Command line tool | Reads options, files and secrets, calls the core, prints the result and sets the exit code. | `src/cli/main.ts`, `src/cli/print.ts` |
+| Local listener | Accepts requests on 127.0.0.1 only and saves each one. There is no option to listen on another address. | `src/cli/listen.ts` |
+| Capture files | One JSON file per saved request, readable by your user only. | `src/cli/capture.ts` |
+| Replay | Sends a saved request again. Refuses an address that is not on this computer unless `--allow-remote` is given. | `src/cli/replay.ts` |
+| Web page | A form around the core. Built into one file with its script and style inside. | `web/`, built by `scripts/build-web.mjs` into `site/index.html` |
+| Reference pages | Plain HTML and CSS with no script. Copied next to the page by the build. | `docs/` |
+| Local page server | Serves `site/` on 127.0.0.1 for `npm run serve`. | `scripts/serve-site.mjs` |
+| GitHub Actions and Pages | Run the tests on each push, then publish `site/`. Outside the project. | `.github/workflows/ci.yml` |
+| Webhook sender | Stripe, GitHub and the others. hookwhy never contacts them. Their requests reach `listen` only through a tunnel or forwarding tool that you run. | not part of the project |
+
+### Main flows
+
+Checking a signature, from the command line or the page:
+
+```mermaid
+sequenceDiagram
+  actor Dev as Developer
+  participant UI as Command line or web page
+  participant Core as Core module
+  participant Crypto as Web Crypto
+
+  Dev->>UI: secret, raw body, headers
+  UI->>Core: explain(input)
+  Core->>Core: pick the scheme, read the signature header into digests
+  Core->>Crypto: HMAC of the body as given
+  Crypto-->>Core: digest
+  alt digest equals the signature
+    Core-->>UI: status valid, or outside-tolerance when the timestamp is too old
+  else no match
+    loop one change, then two changes together
+      Core->>Core: change the body, the secret or the message
+      Core->>Crypto: HMAC of the changed input
+      Crypto-->>Core: digest
+    end
+    alt a changed input gives the signature exactly
+      Core-->>UI: status explained, with causes and signed bytes
+    else nothing gives it
+      Core-->>UI: status unexplained, with what is left to check
+    end
+  end
+  UI-->>Dev: result, fix, and code for a framework
+```
+
+Saving a real request and sending it again:
+
+```mermaid
+sequenceDiagram
+  actor Dev as Developer
+  participant Sender as Webhook sender or curl
+  participant Listen as hookwhy listen
+  participant Files as Capture files
+  participant Replay as hookwhy replay
+  participant App as Local app
+
+  Dev->>Listen: hookwhy listen
+  Sender->>Listen: POST to 127.0.0.1
+  Listen->>Files: write headers and body, byte for byte
+  Listen-->>Sender: 200 captured
+  Dev->>Replay: hookwhy replay latest --to URL
+  Replay->>Files: read the capture
+  Replay->>Replay: check that the address is on this computer
+  opt with --resign
+    Replay->>Replay: sign again with the current time
+  end
+  Replay->>App: the same bytes and headers
+  App-->>Replay: status
+  Replay-->>Dev: status and exit code
+```
+
+### Data model
+
+There is no database. These are the structures the code works with. The field names are the ones in the code and in the JSON output.
+
+```mermaid
+classDiagram
+  class VerifyInput {
+    scheme : SchemeId
+    secret : string
+    otherSecrets : list of string
+    body : bytes
+    headers : map of string
+    signature : string
+    timestamp : string
+    id : string
+    computed : string
+    now : number
+    toleranceSeconds : number
+    generic : GenericOptions
+  }
+  class Scheme {
+    id : SchemeId
+    name : string
+    signatureHeader : string
+    timestampHeader : string
+    idHeader : string
+    layout : HeaderLayout
+    secretKey : string
+    algorithm : Algorithm
+    encoding : hex or base64
+    prefix : string
+    template : string
+    toleranceSeconds : number
+    secretName : string
+    otherHeaders : list of other header names
+    docs : list of links
+  }
+  class Report {
+    status : Status
+    scheme : Scheme
+    explanation : Explanation
+    expected : signedBytes and signature
+    notes : list of string
+    remaining : list of string
+    tried : combinations and kinds
+    computed : status and Explanation
+    problem : string
+  }
+  class Explanation {
+    causes : list of Cause
+    signedBytes : bytes
+    signedBody : bytes
+    secretChanged : boolean
+    secretIndex : number
+    bodyDiffersAt : number
+  }
+  class Cause {
+    id : CauseId
+    title : string
+    change : string
+    meaning : string
+    fix : string
+    sameAs : list of string
+  }
+  class Capture {
+    version : 1
+    id : string
+    receivedAt : string
+    method : string
+    path : string
+    headers : list of name and value pairs
+    bodyBase64 : string
+  }
+  class Comparison {
+    same : boolean
+    sentLength : number
+    receivedLength : number
+    differences : list of Difference
+    aligned : boolean
+    explainedBy : list of KnownChange
+  }
+  class Difference {
+    sentAt : number
+    receivedAt : number
+    sent : bytes
+    received : bytes
+  }
+  class KnownChange {
+    id : CauseId
+    title : string
+    change : string
+    appliedTo : received or sent
+    fix : string
+  }
+
+  VerifyInput --> Scheme : names one by id
+  Report --> Scheme : used
+  Report --> Explanation : zero to two
+  Explanation --> Cause : zero or more
+  Capture ..> VerifyInput : gives headers and body
+  Comparison --> Difference : zero or more
+  Comparison --> KnownChange : zero or more
+  KnownChange ..> Cause : same ids and wording
+```
+
+A `Report` can hold two explanations: one for the signature in the request, and one under `computed` for the signature your own code calculated.
+
+Where state is kept:
+
+- **In memory only**, for everything except captures. A check starts from its inputs and keeps nothing afterwards.
+- **Capture files** are the only thing written to disk. `listen` writes one JSON file per request into `.hookwhy/` (or `--dir`), named after the capture id, with file mode 0600 in a folder with mode 0700. The body is base64 so that every byte survives. There is no index file; `list` and `latest` read the folder.
+- **The web page** keeps its fields in the page and clears them when you leave. It uses no localStorage, no cookies and nothing in the address.
+- **No configuration file.** Everything is an option on the command line.
+
+Files read: the raw body, a secret file, capture files, and the two bodies given to `compare`. Output written: text, or JSON with `--json` for `verify`, `compare` and `list`. The JSON shapes are in [docs/formats.html](docs/formats.html).
+
+### Design decisions
+
+- **A cause is named only when it is reproduced.** A change counts when its HMAC equals the signature byte for byte. Guesses from how the input looks go under notes, never under causes.
+- **One core for the page and the command line.** It uses Web Crypto and has no runtime dependencies, so both give the same answer and there is little to audit.
+- **The page cannot send anything.** Its security policy blocks every request from its code, so the promise about the secret does not rest on trust in the script.
+- **The listener binds to 127.0.0.1 with no option to change it.** Exposing it is a decision you make with your own tunnel, not a flag you can set by accident.
+- **Replay stays on this computer by default.** A capture holds real headers and data, so a remote address needs `--allow-remote`, and the address a name resolves to is checked as well.
+- **Bodies are bytes everywhere.** Captures store base64 and the search works on bytes, because the bugs this tool finds are byte-level ones.
+- **Cheapest explanation first.** The search tries the input as given, then one change, then two together, so the simplest cause that fits is the one reported. Bodies over 1 MB get one change only, to keep it fast.
+- **Schemes are data.** A scheme is a header name, a template, an algorithm and an encoding in `src/core/schemes.ts`, so adding a sender is mostly one entry plus tests.
+- **Secrets are never printed.** Output names a secret by where it came from, such as the option that supplied it.
+- **A debugging tool, not a verifier.** It reports what changed; accepting requests in production is left to the provider's own library.
+
 ## Run it locally
 
 You need Node 22 or later, and git. Nothing else. Python 3 is needed only for three of the tests. The tool is not on npm, so it runs from its repository.
