@@ -5,28 +5,28 @@
 <path d="M230 75L280 75" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
 <path d="M480 75L530 75" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
 <path d="M730 75L790 75" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
-<text x="760" y="66" text-anchor="middle" font-size="12" fill="#57606a">equal</text>
+<text x="760" y="66" text-anchor="middle" font-size="12" fill="#57606a">fits</text>
 <path d="M380 110L380 180" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
 <text x="415" y="150" text-anchor="middle" font-size="12" fill="#57606a">no digest</text>
 <path d="M630 110L630 180" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
-<text x="665" y="150" text-anchor="middle" font-size="12" fill="#57606a">not equal</text>
+<text x="660" y="150" text-anchor="middle" font-size="12" fill="#57606a">no fit</text>
 <path d="M730 215L885 215L885 250" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
-<text x="805" y="206" text-anchor="middle" font-size="12" fill="#57606a">equal</text>
+<text x="805" y="206" text-anchor="middle" font-size="12" fill="#57606a">fits</text>
 <path d="M630 250L630 320" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
 <text x="663" y="290" text-anchor="middle" font-size="12" fill="#57606a">none fits</text>
 <path d="M730 355L885 355L885 320" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
-<text x="805" y="373" text-anchor="middle" font-size="12" fill="#57606a">equal</text>
+<text x="805" y="373" text-anchor="middle" font-size="12" fill="#57606a">fits</text>
 <path d="M530 355L480 355" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
 <text x="505" y="346" text-anchor="middle" font-size="12" fill="#57606a">none</text>
 <rect x="20" y="40" width="210" height="70" rx="7" fill="#fff8c5" stroke="#9a6700"/>
 <text x="125" y="71" text-anchor="middle" font-size="14" font-weight="bold">Secret, raw body, headers</text>
-<text x="125" y="90" text-anchor="middle" font-size="12">and the address, for Twilio</text>
+<text x="125" y="90" text-anchor="middle" font-size="12">and the address, for some</text>
 <rect x="280" y="40" width="200" height="70" rx="7" fill="#ddf4ff" stroke="#0969da"/>
 <text x="380" y="71" text-anchor="middle" font-size="14" font-weight="bold">Read the signature</text>
 <text x="380" y="90" text-anchor="middle" font-size="12">pick the scheme, decode it</text>
 <rect x="530" y="40" width="200" height="70" rx="7" fill="#ddf4ff" stroke="#0969da"/>
-<text x="630" y="71" text-anchor="middle" font-size="14" font-weight="bold">HMAC as given</text>
-<text x="630" y="90" text-anchor="middle" font-size="12">same bytes as the sender?</text>
+<text x="630" y="71" text-anchor="middle" font-size="14" font-weight="bold">Check as given</text>
+<text x="630" y="90" text-anchor="middle" font-size="12">HMAC, or the public key</text>
 <rect x="790" y="40" width="190" height="70" rx="7" fill="#dafbe1" stroke="#1a7f37"/>
 <text x="885" y="71" text-anchor="middle" font-size="14" font-weight="bold">Valid</text>
 <text x="885" y="90" text-anchor="middle" font-size="12">or too old, by its timestamp</text>

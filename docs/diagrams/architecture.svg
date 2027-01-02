@@ -16,6 +16,8 @@
 <text x="675" y="196" text-anchor="middle" font-size="12" fill="#57606a">replay</text>
 <path d="M590 232L690 232L690 318L760 318" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
 <text x="718" y="280" text-anchor="middle" font-size="12" fill="#57606a">starts</text>
+<path d="M860 300L860 250" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
+<text x="908" y="280" text-anchor="middle" font-size="12" fill="#57606a">with --forward</text>
 <path d="M490 300L490 250" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
 <text x="515" y="279" text-anchor="middle" font-size="12" fill="#57606a">read</text>
 <path d="M760 350L590 350" fill="none" stroke="#57606a" stroke-width="1.5" marker-end="url(#arrow)"/>
