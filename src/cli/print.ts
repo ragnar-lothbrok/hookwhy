@@ -13,7 +13,7 @@ const STATUS: Record<Report["status"], string> = {
 /** `secrets` names each secret that was given, the main one first. It is used only when there is more than one. */
 export function printReport(report: Report, body: Bytes, full: boolean, secrets: string[] = []): string {
   const limit = full ? Infinity : 600;
-  const out: string[] = [`${report.scheme.name}: ${STATUS[report.status]}`];
+  const out: string[] = [`${report.scheme.name}: ${report.scheme.publicKey && report.status === "valid" ? "MATCH. The signature is right for this public key and body." : STATUS[report.status]}`];
   if (report.problem) out.push(`  ${report.problem}`);
   const signer = (e: Explanation | undefined, what: string) => {
     if (secrets.length > 1 && e) out.push(`  ${what}: ${e.secretIndex ? `other secret ${e.secretIndex} (${secrets[e.secretIndex]})` : `the main secret (${secrets[0]})`}`);
@@ -21,7 +21,7 @@ export function printReport(report: Report, body: Bytes, full: boolean, secrets:
   signer(report.explanation, "Signed with");
   if (secrets.length > 1 && report.status === "unexplained") out.push(`  None of the ${secrets.length} secrets reproduces the signature.`);
   if (report.explanation) out.push(...printExplanation(report.explanation, body, limit));
-  else if (report.expected) out.push("", "What the scheme signs for your input:", `  ${visible(report.expected.signedBytes, limit)}`, `  gives ${report.expected.signature}`);
+  else if (report.expected) out.push("", "What the scheme signs for your input:", `  ${visible(report.expected.signedBytes, limit)}`, ...(report.expected.signature ? [`  gives ${report.expected.signature}`] : []));
   if (report.notes.length) out.push("", "Notes:", ...report.notes.map((n) => `  - ${n}`));
   if (report.remaining.length)
     out.push("", `Tried ${report.tried.combinations} combinations. What is left:`, ...report.remaining.map((n) => `  - ${n}`));

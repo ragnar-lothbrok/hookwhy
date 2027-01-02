@@ -5,13 +5,32 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="What hookwhy is, who it is for and how its parts fit together.">
-<title>Overview · hookwhy docs</title>
+<title>Webhook signature debugging: overview and setup · hookwhy</title>
+<meta name="description" content="What hookwhy does, which webhook senders it supports, how it finds why a signature does not match, and how to run it on your own computer.">
+<link rel="canonical" href="https://ragnar-lothbrok.github.io/hookwhy/docs/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="hookwhy">
+<meta property="og:title" content="Webhook signature debugging: overview and setup · hookwhy">
+<meta property="og:description" content="What hookwhy does, which webhook senders it supports, how it finds why a signature does not match, and how to run it on your own computer.">
+<meta property="og:url" content="https://ragnar-lothbrok.github.io/hookwhy/docs/">
+<meta property="og:image" content="https://ragnar-lothbrok.github.io/hookwhy/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A broken wax seal beside the words: webhook signature does not match? Find out why.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.svg">
+<link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-<p class="brand"><span aria-hidden="true">≠</span> hookwhy docs</p>
+<p class="brand"><span aria-hidden="true">≠</span> <a href="../">hookwhy</a></p>
+<fieldset class="theme">
+<legend>Colours</legend>
+<label><input type="radio" name="theme" id="theme-auto" autocomplete="off" checked>Auto</label>
+<label><input type="radio" name="theme" id="theme-light" autocomplete="off">Light</label>
+<label><input type="radio" name="theme" id="theme-dark" autocomplete="off">Dark</label>
+</fieldset>
 <nav aria-label="Pages"><a href="index.html" aria-current="page">Overview</a><a href="index.html#run-it-locally">Run it locally</a><a href="cli.html">Command line</a><a href="formats.html">File and output formats</a><a href="library.html">JavaScript module</a></nav>
 </header>
 <main>
@@ -33,7 +52,8 @@
 <li><strong>Names the cause</strong>Re-serialised JSON, newline and CRLF changes, character set changes, hex and base64 mix-ups, a stray space or prefix in the secret, the wrong header part, a wrong or expired timestamp.</li>
 <li><strong>Shows the signed bytes</strong>The exact bytes that reproduce the signature, with invisible characters spelled out, and the first byte where your body differs.</li>
 <li><strong>Checks your own code</strong>Give the signature your code calculated and it looks for the mistake in that calculation.</li>
-<li><strong>Prints working code</strong>A correct check for Express, Fastify, Next.js, AWS Lambda, Flask, Django and FastAPI.</li>
+<li><strong>Prints working code</strong>A correct check for Express, Fastify, Next.js, AWS Lambda, Hono, Flask, Django, FastAPI, Ruby on Rails or Rack, PHP and Go.</li>
+<li><strong>A report to pass on</strong>Copy or save the result without the secret, the body or the signatures.</li>
 <li><strong>Capture and replay</strong>Save real requests on 127.0.0.1 with exact bytes, list them, and send them to a local address again.</li>
 <li><strong>Tells two secrets apart</strong>After a secret is changed, give the old and the new one and it says which one signed the request.</li>
 <li><strong>Compares two bodies</strong>Every byte that differs between the sender's copy and yours, and the known change that explains it. No secret needed.</li>
@@ -41,8 +61,9 @@
 </ul>
 
 <h2>Supported schemes</h2>
-<div class="table"><table><thead><tr><th>Scheme</th><th>Signature header</th><th>What is signed</th><th>Written as</th></tr></thead><tbody><tr><td>Stripe</td><td><code>Stripe-Signature</code></td><td><code>{timestamp}.{body}</code></td><td>hex, after <code>v1=</code></td></tr><tr><td>GitHub</td><td><code>X-Hub-Signature-256</code></td><td><code>{body}</code></td><td>hex, after <code>sha256=</code></td></tr><tr><td>Shopify</td><td><code>X-Shopify-Hmac-Sha256</code> or <code>Shopify-Hmac-Sha256</code></td><td><code>{body}</code></td><td>base64</td></tr><tr><td>Razorpay</td><td><code>X-Razorpay-Signature</code></td><td><code>{body}</code></td><td>hex</td></tr><tr><td>Slack</td><td><code>X-Slack-Signature</code> with <code>X-Slack-Request-Timestamp</code></td><td><code>v0:{timestamp}:{body}</code></td><td>hex, after <code>v0=</code></td></tr><tr><td>Standard Webhooks</td><td><code>Webhook-Signature</code> with <code>Webhook-Id</code> and <code>Webhook-Timestamp</code></td><td><code>{id}.{timestamp}.{body}</code></td><td>base64, after <code>v1,</code></td></tr><tr><td>Svix</td><td><code>Svix-Signature</code> with <code>Svix-Id</code> and <code>Svix-Timestamp</code></td><td><code>{id}.{timestamp}.{body}</code></td><td>base64, after <code>v1,</code></td></tr><tr><td>Paddle</td><td><code>Paddle-Signature</code></td><td><code>{timestamp}:{body}</code></td><td>hex, after <code>h1=</code></td></tr><tr><td>Twilio</td><td><code>X-Twilio-Signature</code></td><td><code>{url}{params}</code></td><td>base64</td></tr><tr><td>Generic HMAC</td><td>you choose (default <code>X-Signature</code>)</td><td>you choose</td><td>hex or base64</td></tr></tbody></table></div>
-<p>The named providers use HMAC-SHA256, except Twilio, which uses HMAC-SHA1 unless a shared key is set to SHA-256. For Twilio, <code>{url}</code> is the full address and <code>{params}</code> the form fields, sorted by name. The generic scheme also takes SHA-1, SHA-384 and SHA-512.</p>
+<div class="table"><table><thead><tr><th>Scheme</th><th>Signature header</th><th>What is signed</th><th>Written as</th></tr></thead><tbody><tr><td>Stripe</td><td><code>Stripe-Signature</code></td><td><code>{timestamp}.{body}</code></td><td>hex, after <code>v1=</code></td></tr><tr><td>GitHub</td><td><code>X-Hub-Signature-256</code></td><td><code>{body}</code></td><td>hex, after <code>sha256=</code></td></tr><tr><td>Shopify</td><td><code>X-Shopify-Hmac-Sha256</code> or <code>Shopify-Hmac-Sha256</code></td><td><code>{body}</code></td><td>base64</td></tr><tr><td>Razorpay</td><td><code>X-Razorpay-Signature</code></td><td><code>{body}</code></td><td>hex</td></tr><tr><td>Slack</td><td><code>X-Slack-Signature</code> with <code>X-Slack-Request-Timestamp</code></td><td><code>v0:{timestamp}:{body}</code></td><td>hex, after <code>v0=</code></td></tr><tr><td>Standard Webhooks</td><td><code>Webhook-Signature</code> with <code>Webhook-Id</code> and <code>Webhook-Timestamp</code></td><td><code>{id}.{timestamp}.{body}</code></td><td>base64, after <code>v1,</code></td></tr><tr><td>Svix</td><td><code>Svix-Signature</code> with <code>Svix-Id</code> and <code>Svix-Timestamp</code></td><td><code>{id}.{timestamp}.{body}</code></td><td>base64, after <code>v1,</code></td></tr><tr><td>Paddle</td><td><code>Paddle-Signature</code></td><td><code>{timestamp}:{body}</code></td><td>hex, after <code>h1=</code></td></tr><tr><td>Twilio</td><td><code>X-Twilio-Signature</code></td><td><code>{url}{params}</code></td><td>base64</td></tr><tr><td>HubSpot</td><td><code>X-HubSpot-Signature-v3</code> with <code>X-HubSpot-Request-Timestamp</code></td><td><code>POST{url}{body}{timestamp}</code></td><td>base64</td></tr><tr><td>Square</td><td><code>X-Square-HmacSha256-Signature</code></td><td><code>{url}{body}</code></td><td>base64</td></tr><tr><td>Zoom</td><td><code>X-Zm-Signature</code> with <code>X-Zm-Request-Timestamp</code></td><td><code>v0:{timestamp}:{body}</code></td><td>hex, after <code>v0=</code></td></tr><tr><td>Meta and WhatsApp</td><td><code>X-Hub-Signature-256</code></td><td><code>{body}</code></td><td>hex, after <code>sha256=</code></td></tr><tr><td>LINE</td><td><code>X-Line-Signature</code></td><td><code>{body}</code></td><td>base64</td></tr><tr><td>Bitbucket</td><td><code>X-Hub-Signature</code></td><td><code>{body}</code></td><td>hex, after <code>sha256=</code></td></tr><tr><td>Linear</td><td><code>Linear-Signature</code></td><td><code>{body}</code></td><td>hex</td></tr><tr><td>Notion</td><td><code>X-Notion-Signature</code></td><td><code>{body}</code></td><td>hex, after <code>sha256=</code></td></tr><tr><td>Dropbox</td><td><code>X-Dropbox-Signature</code></td><td><code>{body}</code></td><td>hex</td></tr><tr><td>Discord</td><td><code>X-Signature-Ed25519</code> with <code>X-Signature-Timestamp</code></td><td><code>{timestamp}{body}</code></td><td>hex, Ed25519</td></tr><tr><td>SendGrid</td><td><code>X-Twilio-Email-Event-Webhook-Signature</code> with <code>X-Twilio-Email-Event-Webhook-Timestamp</code></td><td><code>{timestamp}{body}</code></td><td>base64, ECDSA P-256</td></tr><tr><td>Standard Webhooks with a public key</td><td><code>Webhook-Signature</code> with <code>Webhook-Id</code> and <code>Webhook-Timestamp</code></td><td><code>{endpoint}.{id}.{timestamp}.{body}</code></td><td>base64, after <code>v2a,</code>, Ed25519</td></tr><tr><td>PayPal</td><td><code>Paypal-Transmission-Sig</code> with <code>Paypal-Transmission-Id</code> and <code>Paypal-Transmission-Time</code></td><td><code>{id}|{timestamp}|{endpoint}|{crc32}</code></td><td>base64, RSA</td></tr><tr><td>Generic HMAC</td><td>you choose (default <code>X-Signature</code>)</td><td>you choose</td><td>hex or base64</td></tr></tbody></table></div>
+<p>Discord, SendGrid, PayPal and the <code>v2a</code> entries of Standard Webhooks are signed with a private key. Give the sender's public key, or for PayPal its certificate, where the secret goes. <code>{endpoint}</code> is the id of the webhook at the sender, which is signed but not sent, and <code>{crc32}</code> a checksum of the body.</p>
+<p>The senders with a shared secret use HMAC-SHA256, except Twilio, which uses HMAC-SHA1 unless a shared key is set to SHA-256. For Twilio, <code>{url}</code> is the full address and <code>{params}</code> the form fields, sorted by name. Square and HubSpot sign the address and then the raw body. HubSpot's time is in milliseconds, and only version 3 of its signature is checked. The generic scheme also takes SHA-1, SHA-384 and SHA-512.</p>
 <p>Standard Webhooks and Svix use a decoded key: the secret with <code>whsec_</code> removed and the rest decoded from base64. Use Standard Webhooks for any sender that follows that specification, including a GitLab webhook with a signing token. Timestamps may be 5 minutes old, or 5 seconds for Paddle, which is the limit its own libraries use.</p>
 
 <h2>How the parts fit</h2>
@@ -91,7 +112,7 @@ hookwhy verify --body-file body.txt --secret "It's a Secret to Everybody" \
 </ol>
 <h3 id="run-the-tests">Run the tests</h3>
 <pre><code>npm test</code></pre>
-<p>It ends with <code>fail 0</code>. Three tests are shown as skipped unless Flask, Django and FastAPI are installed; <a href="https://github.com/ragnar-lothbrok/hookwhy/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> says how to run those.</p>
+<p>It ends with <code>fail 0</code>. Up to six tests are shown as skipped, one for each of Flask, Django, FastAPI, Ruby, PHP and Go that is not installed; <a href="https://github.com/ragnar-lothbrok/hookwhy/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> says how to run those.</p>
 <h3 id="stop">Stop and clean up</h3>
 <p>Nothing keeps running in the background. <code>listen</code> and <code>serve</code> stop with Ctrl+C. To remove the example files and the <code>hookwhy</code> command:</p>
 <pre><code>rm -r body.txt .hookwhy
@@ -102,7 +123,7 @@ npm unlink -g hookwhy</code></pre>
 <li>It cannot tell a wrong secret from a body changed in an unknown way. It lists both.</li>
 <li>Some changes cannot be undone: reordered keys, <code>1.0</code> turned into <code>1</code>, missing data.</li>
 <li>It finds one cause, or two together. Bodies over 1 MB get one cause only.</li>
-<li>Schemes that use public keys are not supported. That includes the <code>v2a</code> entries of Standard Webhooks.</li>
+<li>For senders that sign with a private key it cannot say what the signature should have been, only whether a message fits it. The older <code>v1a</code> entries of Standard Webhooks are not checked.</li>
 <li>For Twilio, the address must be right apart from the usual faults: http or https, the host in the headers, the port, a slash at the end, the query string. Another path cannot be guessed.</li>
 <li>The body comparison names a known change only when it gives exactly the other copy.</li>
 <li>It has been tested with published examples and locally made signatures, not with live deliveries from the providers.</li>

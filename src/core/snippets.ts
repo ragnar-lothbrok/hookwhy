@@ -1,18 +1,25 @@
 import type { Scheme } from "./schemes.js";
+import { go } from "./snippets-go.js";
+import { php } from "./snippets-php.js";
+import { ruby } from "./snippets-ruby.js";
 
 export const FRAMEWORKS = {
   express: "Express",
   fastify: "Fastify",
   next: "Next.js route handler",
   lambda: "AWS Lambda (Node)",
+  hono: "Hono",
   flask: "Flask",
   django: "Django",
   fastapi: "FastAPI",
+  ruby: "Ruby on Rails or Rack",
+  php: "PHP",
+  go: "Go (net/http)",
 } as const;
 
 export type Framework = keyof typeof FRAMEWORKS;
 
-const ENV: Record<string, string> = {
+export const ENV: Record<string, string> = {
   stripe: "STRIPE_WEBHOOK_SECRET",
   github: "GITHUB_WEBHOOK_SECRET",
   shopify: "SHOPIFY_CLIENT_SECRET",
@@ -22,14 +29,33 @@ const ENV: Record<string, string> = {
   svix: "SVIX_WEBHOOK_SECRET",
   paddle: "PADDLE_WEBHOOK_SECRET",
   twilio: "TWILIO_AUTH_TOKEN",
+  square: "SQUARE_SIGNATURE_KEY",
+  hubspot: "HUBSPOT_CLIENT_SECRET",
+  zoom: "ZOOM_WEBHOOK_SECRET_TOKEN",
+  line: "LINE_CHANNEL_SECRET",
+  bitbucket: "BITBUCKET_WEBHOOK_SECRET",
+  linear: "LINEAR_WEBHOOK_SECRET",
+  notion: "NOTION_VERIFICATION_TOKEN",
+  dropbox: "DROPBOX_APP_SECRET",
+  meta: "META_APP_SECRET",
+  discord: "DISCORD_PUBLIC_KEY",
+  sendgrid: "SENDGRID_VERIFICATION_KEY",
+  standardwebhookskey: "STANDARD_WEBHOOKS_PUBLIC_KEY",
+  paypal: "PAYPAL_CERTIFICATE",
   generic: "WEBHOOK_SECRET",
 };
 
-export function snippet(scheme: Scheme, framework: Framework): { language: "js" | "python"; code: string } {
+/** The id that the sender signs but does not send. */
+export const ENDPOINT_ENV: Record<string, string> = { standardwebhookskey: "STANDARD_WEBHOOKS_ENDPOINT_ID", paypal: "PAYPAL_WEBHOOK_ID" };
+
+export function snippet(scheme: Scheme, framework: Framework): { language: "js" | "python" | "ruby" | "php" | "go"; code: string } {
+  if (framework === "ruby") return { language: "ruby", code: ruby(scheme) };
+  if (framework === "php") return { language: "php", code: php(scheme) };
+  if (framework === "go") return { language: "go", code: go(scheme) };
   const python = framework === "flask" || framework === "django" || framework === "fastapi";
   return python
-    ? { language: "python", code: `${pythonVerify(scheme)}\n\n${PYTHON[framework as "flask"](scheme)}` }
-    : { language: "js", code: `${nodeVerify(scheme)}\n\n${NODE[framework as "express"](scheme)}` };
+    ? { language: "python", code: `${scheme.publicKey ? pythonVerifyKey(scheme) : pythonVerify(scheme)}\n\n${PYTHON[framework as "flask"](scheme)}` }
+    : { language: "js", code: `${scheme.publicKey ? nodeVerifyKey(scheme) : nodeVerify(scheme)}\n\n${NODE[framework as "express"](scheme)}` };
 }
 
 const timed = (s: Scheme) => s.template.includes("{timestamp}");
@@ -91,7 +117,7 @@ function nodeVerify(s: Scheme): string {
     lines.push(`  if (!header${usesId(s) ? " || !id" : ""}) return false;`);
   }
   if (timed(s) && s.toleranceSeconds)
-    lines.push(`  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) <= ${s.toleranceSeconds})) return false;`);
+    lines.push(`  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)${s.milliseconds ? " / 1000" : ""}) <= ${s.toleranceSeconds})) return false;`);
   if (usesFields(s))
     lines.push(
       `  let signed = "";`,
@@ -115,9 +141,61 @@ function nodeVerify(s: Scheme): string {
   return lines.join("\n");
 }
 
+/** The same check for senders that sign with a private key. */
+function nodeVerifyKey(s: Scheme): string {
+  const name = ENV[s.id]!;
+  const endpoint = ENDPOINT_ENV[s.id];
+  const crc = s.template.includes("{crc32}");
+  const list = s.layout?.kind === "list" ? s.layout.version : undefined;
+  const text = s.template.replace("{body}", "").replaceAll("{timestamp}", "${timestamp}").replaceAll("{id}", "${id}").replaceAll("{endpoint}", "${endpointId}").replace("{crc32}", "${crc32(rawBody)}");
+  const key =
+    s.publicKey === "ed25519"
+      ? [
+          `// The same few bytes come in front of every Ed25519 key.`,
+          `const start = Buffer.from("302a300506032b6570032100", "hex");`,
+          `const keyBytes = Buffer.from(${list ? `publicKey.replace(/^whpk_/, ""), "base64"` : `publicKey, "hex"`});`,
+          `const key = createPublicKey({ key: Buffer.concat([start, keyBytes]), format: "der", type: "spki" });`,
+        ]
+      : s.publicKey === "p256"
+        ? [`const key = createPublicKey({ key: Buffer.from(publicKey, "base64"), format: "der", type: "spki" });`]
+        : [
+            `// The certificate from the address in the paypal-cert-url header, as PEM text.`,
+            `// If your code downloads it, accept only https addresses on paypal.com.`,
+            `const key = createPublicKey(publicKey.replace(/\\\\n/g, "\\n"));`,
+          ];
+  const how = s.publicKey === "ed25519" ? "null" : `"sha256"`;
+  const check = (value: string) => `verify(${how}, message, key, Buffer.from(${value}, "${s.encoding}"))`;
+  return [
+    `import { ${s.hashFirst ? "createHash, " : ""}createPublicKey, verify } from "node:crypto";`,
+    ...(crc ? [`import { crc32 } from "node:zlib";`] : []),
+    ``,
+    `const publicKey = process.env.${name};`,
+    `if (!publicKey) throw new Error("${name} is not set");`,
+    ...(endpoint ? [`// From the webhook's settings. It is signed, but it is not in the request.`, `const endpointId = process.env.${endpoint};`, `if (!endpointId) throw new Error("${endpoint} is not set");`] : []),
+    ...key,
+    ``,
+    `// rawBody must be the bytes that arrived, as a Buffer.`,
+    `function isValid(rawBody, header${extras(s, "timestamp", "id", "url")}) {`,
+    `  if (!header || !timestamp${usesId(s) ? " || !id" : ""}) return false;`,
+    ...(s.toleranceSeconds ? [`  if (!(Math.abs(Date.now() / 1000 - Number(timestamp)) <= ${s.toleranceSeconds})) return false;`] : []),
+    ...(crc
+      ? [`  const message = Buffer.from(\`${text}\`);`]
+      : s.hashFirst
+        ? [`  // The sender signs the SHA-256 hash of the message.`, `  const message = createHash("sha256").update(\`${text}\`).update(rawBody).digest();`]
+        : [`  const message = Buffer.concat([Buffer.from(\`${text}\`), rawBody]);`]),
+    ...(list
+      ? [
+          `  const signatures = String(header).split(" ").filter((v) => v.startsWith("${list},")).map((v) => v.slice(${list.length + 1}));`,
+          `  return signatures.some((v) => ${check("v")});`,
+        ]
+      : [`  return ${check("String(header)")};`]),
+    `}`,
+  ].join("\n");
+}
+
 const nodeArgs = (s: Scheme, get: (name: string) => string, url: string) => get(s.signatureHeader) + extras(s, get(timestampHeader(s)), get(idHeader(s)), url);
 
-const NODE: Record<"express" | "fastify" | "next" | "lambda", (s: Scheme) => string> = {
+const NODE: Record<"express" | "fastify" | "next" | "lambda" | "hono", (s: Scheme) => string> = {
   express: (s) => `import express from "express";
 
 const app = express();
@@ -175,7 +253,29 @@ ${usesUrl(s) ? `  // rawPath and rawQueryString are in HTTP API events and funct
   // Parse rawBody here, after the check.
   return { statusCode: 200, body: "" };
 }`,
+  hono: (s) => `import { Hono } from "hono";
+
+const app = new Hono();
+
+app.post("/webhook", async (c) => {${usesUrl(s) ? "\n  const { pathname, search } = new URL(c.req.url);" : ""}
+  // Take the bytes before anything calls c.req.json().
+  const rawBody = Buffer.from(await c.req.arrayBuffer());
+  if (!isValid(rawBody, ${nodeArgs(s, (h) => `c.req.header(${q(h)})`, "origin + pathname + search")})) {
+    return c.text("bad signature", 401);
+  }
+  // Parse rawBody here, after the check.
+  return c.body(null, 200);
+});
+
+export default app;`,
 };
+
+/** What the other languages need to know about a scheme. */
+export const facts = (s: Scheme) => ({ timed: timed(s), timestampHeader: usesTimestampHeader(s) ? timestampHeader(s) : undefined, idHeader: usesId(s) ? idHeader(s) : undefined, url: usesUrl(s), fields: usesFields(s) });
+
+/** Cuts a template at its placeholders: plain text as it is, and the name for each placeholder. */
+export const pieces = (template: string): { text?: string; name?: string }[] =>
+  template.split(/(\{(?:body|params|timestamp|id|url|endpoint|crc32)\})/).filter(Boolean).map((t) => (/^\{(?:body|params|timestamp|id|url|endpoint|crc32)\}$/.test(t) ? { name: t.slice(1, -1) } : { text: t }));
 
 function pythonVerify(s: Scheme): string {
   const [before, after] = around(s, (t) => {
@@ -221,7 +321,7 @@ function pythonVerify(s: Scheme): string {
   }
   if (timed(s)) {
     lines.push(`    if not (timestamp and timestamp.isascii() and timestamp.isdigit()):`, `        return False`);
-    if (s.toleranceSeconds) lines.push(`    if abs(time.time() - int(timestamp)) > ${s.toleranceSeconds}:`, `        return False`);
+    if (s.toleranceSeconds) lines.push(`    if abs(time.time() - int(timestamp)${s.milliseconds ? " / 1000" : ""}) > ${s.toleranceSeconds}:`, `        return False`);
   }
   if (usesFields(s))
     lines.push(
@@ -240,6 +340,62 @@ function pythonVerify(s: Scheme): string {
   lines.push(s.encoding === "hex" ? `    digest = mac.hexdigest()` : `    digest = base64.b64encode(mac.digest()).decode()`);
   lines.push(layout ? `    return any(same(v, digest) for v in signatures)` : `    return same(header, ${s.prefix ? `${q(s.prefix)} + digest` : "digest"})`);
   return lines.join("\n");
+}
+
+function pythonVerifyKey(s: Scheme): string {
+  const name = ENV[s.id]!;
+  const endpoint = ENDPOINT_ENV[s.id];
+  const crc = s.template.includes("{crc32}");
+  const list = s.layout?.kind === "list" ? s.layout.version : undefined;
+  const text = s.template.replace("{body}", "").replace("{id}", "{message_id}").replace("{endpoint}", "{ENDPOINT_ID}").replace("{crc32}", "{zlib.crc32(raw_body)}");
+  const verify = { ed25519: "KEY.verify(signature, message)", p256: "KEY.verify(signature, message, ec.ECDSA(hashes.SHA256()))", rsa: "KEY.verify(signature, message, padding.PKCS1v15(), hashes.SHA256())" }[s.publicKey!];
+  return [
+    `# Needs: pip install cryptography`,
+    ...(s.encoding === "base64" ? ["import base64"] : []),
+    ...(s.hashFirst ? ["import hashlib"] : []),
+    `import os`,
+    ...(s.toleranceSeconds ? ["import time"] : []),
+    ...(crc ? ["import zlib"] : []),
+    ``,
+    ...(s.publicKey === "rsa" ? ["from cryptography import x509"] : []),
+    `from cryptography.exceptions import InvalidSignature`,
+    ...(s.publicKey === "ed25519"
+      ? ["from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey"]
+      : s.publicKey === "p256"
+        ? ["from cryptography.hazmat.primitives import hashes", "from cryptography.hazmat.primitives.asymmetric import ec", "from cryptography.hazmat.primitives.serialization import load_der_public_key"]
+        : ["from cryptography.hazmat.primitives import hashes", "from cryptography.hazmat.primitives.asymmetric import padding"]),
+    ``,
+    `PUBLIC_KEY = os.environ["${name}"]`,
+    ...(endpoint ? [`# From the webhook's settings. It is signed, but it is not in the request.`, `ENDPOINT_ID = os.environ["${endpoint}"]`, `if not ENDPOINT_ID:`, `    raise RuntimeError("${endpoint} is empty")`] : []),
+    ...(s.publicKey === "ed25519"
+      ? [`KEY = Ed25519PublicKey.from_public_bytes(${list ? `base64.b64decode(PUBLIC_KEY.removeprefix("whpk_"))` : "bytes.fromhex(PUBLIC_KEY)"})`]
+      : s.publicKey === "p256"
+        ? [`KEY = load_der_public_key(base64.b64decode(PUBLIC_KEY))`]
+        : [
+            `# The certificate from the address in the paypal-cert-url header, as PEM text.`,
+            `# If your code downloads it, accept only https addresses on paypal.com.`,
+            `KEY = x509.load_pem_x509_certificate(PUBLIC_KEY.replace("\\\\n", "\\n").encode()).public_key()`,
+          ]),
+    ``,
+    ``,
+    `# raw_body must be the bytes that arrived.`,
+    `def is_valid(raw_body, header${extras(s, "timestamp", "message_id", "url")}):`,
+    `    if not header or not timestamp${usesId(s) ? " or not message_id" : ""}:`,
+    `        return False`,
+    ...(s.toleranceSeconds
+      ? [`    if not (timestamp.isascii() and timestamp.isdigit()):`, `        return False`, `    if abs(time.time() - int(timestamp)) > ${s.toleranceSeconds}:`, `        return False`]
+      : []),
+    `    message = f"${text}".encode()${crc ? "" : " + raw_body"}`,
+    ...(s.hashFirst ? [`    # The sender signs the SHA-256 hash of the message.`, `    message = hashlib.sha256(message).digest()`] : []),
+    `    for text in ${list ? `[v[${list.length + 1}:] for v in header.split(" ") if v.startswith("${list},")]` : "[header]"}:`,
+    `        try:`,
+    `            signature = ${s.encoding === "hex" ? "bytes.fromhex(text)" : "base64.b64decode(text)"}`,
+    `            ${verify}`,
+    `            return True`,
+    `        except (InvalidSignature, ValueError):`,
+    `            continue`,
+    `    return False`,
+  ].join("\n");
 }
 
 const PYTHON: Record<"flask" | "django" | "fastapi", (s: Scheme) => string> = {

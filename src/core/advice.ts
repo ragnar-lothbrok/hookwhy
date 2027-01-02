@@ -9,6 +9,19 @@ const RAW = "Read the raw request bytes and check the signature before anything 
 export function adviceFor(id: CauseId, direction: Direction, scheme: Scheme): Advice {
   const received = direction === "received";
   const pick = (whenReceived: string, whenComputed: string) => (received ? whenReceived : whenComputed);
+  if (scheme.publicKey) {
+    const key = "the public key";
+    if (id === "secret-whitespace" || id === "secret-quotes" || id === "secret-prefix")
+      return { title: "The public key was copied with something extra", meaning: `The signature is right once ${key} is cleaned up.`, fix: `Set ${key} again, exactly as the sender shows it, without spaces, quotes or a variable name.` };
+    if (id === "secret-decoding")
+      return { title: "The line breaks of the public key were lost", meaning: `The signature is right once the line breaks in ${key} are restored.`, fix: `Replace each \\n in the value with a real line break before you load ${key}.` };
+    if (id === "secret-other")
+      return { title: "Another public key fits this request", meaning: "The sender signed for one of the other keys you gave, not the main one. Keys of test and live applications are easy to mix up.", fix: "Give your code the public key that matched." };
+    if (id === "signature-encoding")
+      return { title: "Hex and base64 were mixed up", meaning: "The signature is right, but the text is not written the way the sender writes it.", fix: `${scheme.name} writes the signature in ${scheme.encoding}. Decode it from ${scheme.encoding} to bytes, and give the bytes to the verify function.` };
+    if (id === "signature-part")
+      return { title: "The wrong part of the header was used", meaning: "The signature is right, but the text given is not the value the sender says to check.", fix: scheme.layout?.kind === "list" ? `Split the ${scheme.signatureHeader} header on spaces, take each entry that starts with ${scheme.layout.version} and a comma, and check the text after the comma.` : `Use the whole ${scheme.signatureHeader} header value and nothing else.` };
+  }
   switch (id) {
     case "json-reserialised":
       return {

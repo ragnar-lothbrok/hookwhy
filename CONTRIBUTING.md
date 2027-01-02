@@ -6,7 +6,8 @@ Thanks for looking. hookwhy is open source under the [MIT licence](LICENSE), and
 
 - Node 22 or later
 - git
-- Python 3, only if you want to run the three Flask, Django and FastAPI tests
+- Python 3, Ruby 3.1, PHP 8 and Go 1.22 or later, only if you want to run the tests of the printed code in those languages
+- `openssl`, which the tests use to make a certificate
 
 ## Set up
 
@@ -36,6 +37,11 @@ The test files:
 | `test/vectors.test.mjs` | Published examples from provider docs and the HMAC RFCs. |
 | `test/causes.test.mjs` | Every cause, for every scheme, with signatures made separately with `node:crypto`. |
 | `test/units.test.mjs` | The small parts on their own: bytes, hashes, JSON rewriting, addresses, templates, printed answers, the limits of `listen`. |
+| `test/senders.test.mjs` | Finding the sender, the examples senders publish, and schemes that sign the address and the body. |
+| `test/publickey.test.mjs` | Senders that sign with a private key: Discord, SendGrid, PayPal and Standard Webhooks `v2a`. Needs `openssl`. |
+| `test/summary.test.mjs` | The report to pass on, and that it holds no secret, body or signature. |
+| `test/request.test.mjs` | Reading curl commands and raw HTTP requests. |
+| `test/pages.test.mjs`, `test/seal.test.mjs` | Titles and descriptions, the theme and its contrast, and the seal drawing. |
 | `test/twilio.test.mjs` | Twilio: the address, the form fields, JSON bodies, shared keys, and the command line for them. |
 | `test/cli.test.mjs` | The command line: exit codes, `listen`, `replay`, the loopback rule. |
 | `test/features.test.mjs` | Which of several secrets signed a request, senders that sign a message id, and the body comparison. |
@@ -45,11 +51,11 @@ The test files:
 | `test/readme.test.mjs` | The README: every option is listed, and its examples give the answers it says. |
 | `test/docs.test.mjs` | The reference pages in `docs/`: they match the options, formats, causes and exports in the code. Also that the diagrams match the script that draws them. |
 
-The three Python framework tests are skipped when the packages are missing. To run them:
+The tests for Ruby, PHP and Go are skipped when the language is missing, and the three Python framework tests when the packages are. To run the Python ones:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install flask django fastapi httpx
+.venv/bin/pip install flask django fastapi httpx cryptography
 npm test
 ```
 
@@ -60,6 +66,8 @@ There is no linter. `tsc` runs in strict mode and must pass.
 - `src/core/` is the search. It has no runtime dependencies and uses only Web Crypto, because the same code runs in the browser page.
 - `src/cli/` is the command line tool. Node-only code goes here.
 - `web/` is the page. It is built into one HTML file whose security policy allows only its own script and style.
+- `docs/theme.css` holds every colour, type and spacing value, for the page and the docs. Light and dark are in the same line. `web/seal.ts` draws the seal and `web/loupe.ts` the byte comparison.
+- `web/preview.png` is the picture shown when a link is shared. It is 1200 by 630 and shows made-up data only, as do the pictures in `docs/screenshots/`.
 - `docs/` holds the reference pages: plain HTML and CSS, no scripts.
 
 ## Rules the code follows

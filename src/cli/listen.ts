@@ -4,7 +4,7 @@ import { type Capture, saveCapture } from "./capture.js";
 export const MAX_BODY = 25 * 1024 * 1024;
 
 /** Listens on 127.0.0.1 only. There is deliberately no option to change the address. */
-export function listen(options: { port: number; dir: string; onCapture: (capture: Capture) => void | Promise<void> }): Promise<Server> {
+export function listen(options: { port: number; dir: string; onCapture: (capture: Capture) => void | Promise<void>; /** What to tell the sender. Without it, the answer is 200. */ answer?: (capture: Capture) => Promise<{ status: number; body: string }> }): Promise<Server> {
   const server = createServer(async (req, res) => {
     try {
       const chunks: Buffer[] = [];
@@ -25,7 +25,9 @@ export function listen(options: { port: number; dir: string; onCapture: (capture
         headers,
         bodyBase64: Buffer.concat(chunks).toString("base64"),
       });
-      res.writeHead(200, { "content-type": "text/plain" }).end("captured\n");
+      const answer = (await options.answer?.(capture)) ?? { status: 200, body: "captured\n" };
+      const empty = answer.status === 204 || answer.status === 304;
+      res.writeHead(answer.status, { "content-type": "text/plain" }).end(empty ? undefined : answer.body);
       await options.onCapture(capture);
     } catch (error) {
       if (!res.headersSent) res.writeHead(500).end();

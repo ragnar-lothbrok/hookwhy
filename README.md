@@ -1,10 +1,17 @@
 # hookwhy
 
-Find out **why** a webhook signature does not match.
+Find out **why** a webhook signature does not match. hookwhy is a free debugging tool for developers who receive webhooks from Stripe, GitHub, Shopify, Razorpay, Slack, Svix, Paddle, Twilio, Square, HubSpot, Zoom, Meta, Discord, PayPal or any sender that signs with HMAC, and whose signature verification fails.
 
-hookwhy is a debugging tool for developers who receive webhooks. You give it a request whose signature check already failed. It tries the known causes one by one and names the one that reproduces the signature: parsed JSON, a lost newline, hex instead of base64, a stray space in the secret, and more.
+You give it a request whose check already failed. It tries the known causes one by one and names the one that reproduces the signature: parsed JSON, a lost newline, hex instead of base64, a stray space in the secret, and more.
 
 **[Try it in your browser](https://ragnar-lothbrok.github.io/hookwhy/)**. Your secret stays in the page.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/desktop-dark.png">
+  <img alt="The web page after a check of a made-up request: a wax seal broken in two, the cause, and the first differing byte under a loupe." src="docs/screenshots/desktop-light.png">
+</picture>
+
+Each seal is drawn from the two signatures, one mark for each byte. The outer ring is the signature that arrived and the inner ring is the one your input gives. When they are equal, the rings mirror each other and the seal is whole.
 
 ```
 $ hookwhy verify --body-file body.json --secret-env STRIPE_WEBHOOK_SECRET \
@@ -32,8 +39,11 @@ The quickest way is the [web page](https://ragnar-lothbrok.github.io/hookwhy/): 
 | --- | --- | --- |
 | A request whose signature fails | `hookwhy verify --body-file body.json --secret-env MY_SECRET -H "Header: value"` | [Options of verify](#verify) |
 | The right secret, but your code still rejects it | the same, with `--computed "$WHAT_MY_CODE_GOT"` | [Your own code](#the-secret-is-right-but-my-code-still-rejects-it) |
+| The request as a curl command or raw HTTP | `hookwhy verify --request-file request.txt --secret-env MY_SECRET` | [A whole request](#check-a-request-you-can-copy-whole) |
+| A sender that should reach your app, while you watch | `hookwhy listen --forward http://127.0.0.1:3000` | [Catch a request](#catch-a-real-request-and-send-it-again) |
 | No copy of the exact request yet | `hookwhy listen`, then `hookwhy verify --capture latest --secret-env MY_SECRET` | [Catch a request](#catch-a-real-request-and-send-it-again) |
 | A Twilio request | `hookwhy verify --body-file form.txt --url https://example.com/sms --secret-env TWILIO_AUTH_TOKEN -H "X-Twilio-Signature: ..."` | [Senders that sign the address](#check-a-sender-that-signs-the-address-such-as-twilio) |
+| A Discord, SendGrid or PayPal request | the same, with the public key or certificate as the secret | [Private keys](#check-a-sender-that-signs-with-a-private-key-such-as-discord) |
 | An old and a new secret | add `--other-secret-env OLD_SECRET` | [Two secrets](#the-secret-was-changed-and-i-have-both) |
 | The body as sent and as received | `hookwhy compare --sent-file sent.txt --received-file received.txt` | [Compare](#see-how-two-copies-of-a-body-differ) |
 | A handler still to write | `hookwhy fix --scheme stripe --framework express` | [Code that works](#get-code-that-works) |
@@ -159,6 +169,7 @@ classDiagram
     signature : string
     timestamp : string
     id : string
+    endpoint : string
     url : string
     computed : string
     now : number
@@ -170,9 +181,13 @@ classDiagram
     name : string
     signatureHeader : string
     timestampHeader : string
+    milliseconds : boolean
     idHeader : string
     layout : HeaderLayout
     secretKey : string
+    publicKey : PublicKeyKind
+    hashFirst : boolean
+    endpointName : string
     algorithm : Algorithm
     encoding : hex or base64
     prefix : string
@@ -186,7 +201,7 @@ classDiagram
     status : Status
     scheme : Scheme
     explanation : Explanation
-    expected : signedBytes and signature
+    expected : signedBytes and sometimes signature
     notes : list of string
     remaining : list of string
     tried : combinations and kinds
@@ -354,7 +369,7 @@ You need Node 22 or later, and git. Nothing else. Python 3 is needed only for th
 npm test
 ```
 
-It ends with `fail 0`. Three tests are shown as skipped unless Flask, Django and FastAPI are installed; [CONTRIBUTING.md](CONTRIBUTING.md) says how to run those.
+It ends with `fail 0`. Up to six tests are shown as skipped, one for each of Flask, Django, FastAPI, Ruby, PHP and Go that is not installed; [CONTRIBUTING.md](CONTRIBUTING.md) says how to run those.
 
 **Stop and clean up**
 
@@ -370,7 +385,8 @@ npm unlink -g hookwhy
 - **Names the cause.** It covers changes to the body, the secret, the address, the way the signature is written and the timestamp. The full list is under [Causes it can find](#causes-it-can-find).
 - **Shows the signed bytes.** You see the exact bytes that reproduce the signature, with invisible characters spelled out, and the first byte where your body differs.
 - **Checks your own code.** Give it the signature your code calculated and it looks for the mistake in that calculation.
-- **Prints working code** for Express, Fastify, Next.js, AWS Lambda, Flask, Django and FastAPI.
+- **Prints working code** for Express, Fastify, Next.js, AWS Lambda, Hono, Flask, Django, FastAPI, Ruby on Rails or Rack, PHP and Go.
+- **Gives you something to pass on.** On the page, "Take it with you" copies or saves a report without the secret, the body or the signatures, and saves the request as a file for `hookwhy verify --capture`.
 - **Saves and replays real requests.** `listen` stores webhooks that arrive on 127.0.0.1 with their exact bytes, `list` shows them, and `replay` sends one to your local app again.
 - **Tells two secrets apart.** After a secret is changed, give it the old and the new one and it says which one signed the request.
 - **Compares two copies of a body.** `compare` lists every byte that differs between the sender's copy and yours, and names the known change that explains it. No secret needed.
@@ -433,6 +449,16 @@ GitHub: NO MATCH as given. Found what reproduces the signature:
 
 The main secret is the one your code uses. The others are tried only when the main one explains nothing, so a request the main secret signed still reports a match. The secrets themselves are never printed.
 
+### Check a request you can copy whole
+
+Many tools show a request as a curl command or as raw HTTP. Save that text and give it to hookwhy in one piece. It finds the sender, the headers and the body in it:
+
+```bash
+hookwhy verify --request-file request.txt --secret-env MY_SECRET
+```
+
+The text is only read. A curl command is never run, and nothing in it is expanded. A body that curl would read from a file has to be given with `--body-file`. On the web page, open "Paste a whole request or curl command".
+
 ### See how two copies of a body differ
 
 Some senders show the body they sent in a delivery log. Save it, and compare it with the body your code got:
@@ -463,7 +489,7 @@ Use `--capture latest` in place of `--received-file` to compare with a request s
 hookwhy fix --scheme stripe --framework express
 ```
 
-Frameworks: Express, Fastify, Next.js route handlers, AWS Lambda (Node), Flask, Django, FastAPI.
+Frameworks: Express, Fastify, Next.js route handlers, AWS Lambda (Node), Hono, Flask, Django, FastAPI, Ruby on Rails or Rack, PHP (8 or later), Go (1.22 or later, `net/http`). The Ruby, PHP and Go code needs no package.
 
 ### Check a sender that signs the address, such as Twilio
 
@@ -493,6 +519,24 @@ That is the usual fault behind a proxy or a tunnel: your app sees http, another 
 
 Another sender that signs the address in front of the body works with `--scheme generic --template "{url}{body}"`.
 
+### Check a sender that signs with a private key, such as Discord
+
+Discord, SendGrid, PayPal and the `v2a` entries of Standard Webhooks have no shared secret. The sender signs with a private key and gives you the public one. Give that public key where the secret goes:
+
+```bash
+hookwhy verify --scheme discord --secret-env DISCORD_PUBLIC_KEY --body-file body.json \
+  -H "X-Signature-Ed25519: $SIGNATURE" -H "X-Signature-Timestamp: $TIMESTAMP"
+```
+
+| Sender | What to give as the secret |
+| --- | --- |
+| Discord | The application's public key, 64 hex digits. |
+| SendGrid | The verification key from the event webhook's settings, or the same key as PEM. |
+| Standard Webhooks `v2a` | The `whpk_` key, and the endpoint id with `--endpoint`. |
+| PayPal | The certificate as PEM text, for example with `--secret-file cert.pem`, and the webhook id with `--endpoint`. hookwhy does not download it: take the address in the `Paypal-Cert-Url` header, and use it only if it is on paypal.com. hookwhy takes the key out of the certificate and does not check who issued it. |
+
+hookwhy finds the same changes to the body, the timestamp and the message as for the other senders. Nobody but the sender can make these signatures, so `--computed` and `--resign` do not work for them.
+
 ### Check a sender that is not listed
 
 Describe the scheme with `--scheme generic`. In this example a made-up sender signs `{timestamp}.{body}` with HMAC-SHA512, writes it as base64 after `sha512=`, and sends the time in its own header. The body file has gained a newline, so the check fails:
@@ -521,14 +565,16 @@ Run `hookwhy --help` for the same list.
 | --- | --- |
 | `--body-file FILE` | The raw body. Use `-` for standard input. |
 | `--capture NAME` | A saved request in place of `--body-file` and the headers: an id, a file, or `latest`. |
+| `--request-file FILE` | The whole request: a curl command, a raw HTTP request, or header lines. Use `-` for standard input. Add `--body-file` when the body is not in it. |
 | `-H`, `--header "Name: value"` | A request header. Repeat it as needed. |
 | `--signature TEXT` | The signature header value, in place of `--header`. Add `--scheme`, because there is no header name to go by. |
 | `--timestamp TEXT` | The timestamp header value, in place of `--header`. For Stripe and Paddle, the timestamp your code used, if it is not the one in the signature header. |
 | `--id TEXT` | The message id header value, in place of `--header`. Standard Webhooks and Svix sign the id with the body. |
-| `--url URL` | The full address the sender called, with its query string. Needed for Twilio, which signs it. Worked out from the saved headers when you use `--capture`. |
+| `--url URL` | The full address the sender called, with its query string. Needed for Twilio, Square and HubSpot, which sign it. Worked out from the saved headers when you use `--capture`. |
+| `--endpoint ID` | The id of the webhook or endpoint at the sender. PayPal and Standard Webhooks `v2a` sign it but do not send it. |
 | `--computed TEXT` | The signature your own code calculated. |
-| `--scheme NAME` | `stripe`, `github`, `shopify`, `razorpay`, `slack`, `standardwebhooks`, `svix`, `paddle`, `twilio` or `generic`. Found from the headers when left out, except for `generic`. |
-| `--tolerance SECONDS` | Allowed age of the timestamp. The default is 300, except 5 for Paddle and no limit for generic. The other schemes sign no timestamp. |
+| `--scheme NAME` | `stripe`, `github`, `shopify`, `razorpay`, `slack`, `standardwebhooks`, `svix`, `paddle`, `twilio`, `square`, `hubspot`, `zoom`, `line`, `bitbucket`, `linear`, `notion`, `dropbox`, `meta`, `discord`, `sendgrid`, `standardwebhookskey`, `paypal` or `generic`. Found from the headers when left out, except for `generic`. |
+| `--tolerance SECONDS` | Allowed age of the timestamp. The default is 300, except 5 for Paddle and no limit for generic, Zoom, Discord, SendGrid and PayPal, whose docs name none. The other schemes sign no timestamp. |
 | `--now SECONDS` | Check as if this were the current time, in Unix seconds. Useful for old requests. |
 | `--fix FRAMEWORK` | Also print working code. Takes the same names as `hookwhy fix --framework`. |
 | `--full` | Print all signed bytes. Long bodies are cut at 600 bytes otherwise. |
@@ -554,6 +600,9 @@ With `--json`, `status` is `valid`, `outside-tolerance`, `explained`, `unexplain
 | --- | --- |
 | `--port N` | The default is 4400. `0` picks a free port. |
 | `--dir DIR` | Where to save requests. The default is `.hookwhy`. |
+| `--forward URL` | Also send each request to your app, with its exact bytes, and give the sender your app's answer. An address without a path gets the path that was called. |
+| `--status CODE` | Answer with this HTTP status in place of 200, to see what the sender does when a delivery fails. |
+| `--allow-remote` | Allow a `--forward` address that is not on this computer. |
 | `--scheme NAME` | Also check each request as it arrives. Needs a secret. |
 | `--tolerance SECONDS` | Allowed age of the timestamp for that check. |
 
@@ -571,7 +620,7 @@ With `--json`, `status` is `valid`, `outside-tolerance`, `explained`, `unexplain
 | `--to URL` | Where to send the request. Redirects are not followed. |
 | `--resign` | Sign again with the current time. Needs a secret. |
 | `--scheme NAME` | For `--resign`, when the headers do not show the provider. |
-| `--url URL` | For `--resign` with Twilio: the address to sign, when it is not the one in `--to`. |
+| `--url URL` | For `--resign` with a sender that signs the address: the address to sign, when it is not the one in `--to`. |
 | `--allow-remote` | Allow an address that is not on this computer. |
 | `--dir DIR` | Where the captures are. The default is `.hookwhy`. |
 
@@ -580,7 +629,7 @@ With `--json`, `status` is `valid`, `outside-tolerance`, `explained`, `unexplain
 | Option | Meaning |
 | --- | --- |
 | `--scheme NAME` | The scheme to write code for. |
-| `--framework NAME` | `express`, `fastify`, `next`, `lambda`, `flask`, `django` or `fastapi`. |
+| `--framework NAME` | `express`, `fastify`, `next`, `lambda`, `hono`, `flask`, `django`, `fastapi`, `ruby`, `php` or `go`. |
 
 ### The secret
 
@@ -668,11 +717,28 @@ console.log(report.explanation.causes[0].change); // "the trailing newline remov
 | Svix | `Svix-Signature`, with `Svix-Id` and `Svix-Timestamp` | `{id}.{timestamp}.{body}` | base64, after `v1,` | [Svix](https://docs.svix.com/receiving/verifying-payloads/how-manual) |
 | Paddle | `Paddle-Signature` | `{timestamp}:{body}` | hex, after `h1=` | [Paddle](https://developer.paddle.com/webhooks/signature-verification) |
 | Twilio | `X-Twilio-Signature` | `{url}{params}` | base64 | [Twilio](https://www.twilio.com/docs/usage/webhooks/webhooks-security) |
+| HubSpot | `X-HubSpot-Signature-v3`, with `X-HubSpot-Request-Timestamp` | `POST{url}{body}{timestamp}` | base64 | [HubSpot](https://developers.hubspot.com/docs/api/webhooks/validating-requests) |
+| Square | `X-Square-HmacSha256-Signature` | `{url}{body}` | base64 | [Square](https://developer.squareup.com/docs/webhooks/step3validate) |
+| Zoom | `X-Zm-Signature`, with `X-Zm-Request-Timestamp` | `v0:{timestamp}:{body}` | hex, after `v0=` | [Zoom](https://developers.zoom.us/docs/api/webhooks/) |
+| Meta and WhatsApp | `X-Hub-Signature-256` | `{body}` | hex, after `sha256=` | [Meta and WhatsApp](https://developers.facebook.com/docs/graph-api/webhooks/getting-started) |
+| LINE | `X-Line-Signature` | `{body}` | base64 | [LINE](https://developers.line.biz/en/docs/messaging-api/verify-webhook-signature/) |
+| Bitbucket | `X-Hub-Signature` | `{body}` | hex, after `sha256=` | [Bitbucket](https://support.atlassian.com/bitbucket-cloud/docs/manage-webhooks/) |
+| Linear | `Linear-Signature` | `{body}` | hex | [Linear](https://linear.app/developers/webhooks) |
+| Notion | `X-Notion-Signature` | `{body}` | hex, after `sha256=` | [Notion](https://developers.notion.com/reference/webhooks) |
+| Dropbox | `X-Dropbox-Signature` | `{body}` | hex | [Dropbox](https://docs.dropboxapi.com/dropbox-api/docs/webhooks) |
+| Discord | `X-Signature-Ed25519`, with `X-Signature-Timestamp` | `{timestamp}{body}` | hex, Ed25519 | [Discord](https://docs.discord.com/developers/interactions/overview) |
+| SendGrid | `X-Twilio-Email-Event-Webhook-Signature`, with `X-Twilio-Email-Event-Webhook-Timestamp` | `{timestamp}{body}` | base64, ECDSA P-256 | [SendGrid](https://github.com/sendgrid/sendgrid-nodejs/tree/main/packages/eventwebhook) |
+| Standard Webhooks with a public key | `Webhook-Signature`, with `Webhook-Id` and `Webhook-Timestamp` | `{endpoint}.{id}.{timestamp}.{body}` | base64, after `v2a,`, Ed25519 | [Standard Webhooks with a public key](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md) |
+| PayPal | `Paypal-Transmission-Sig`, with `Paypal-Transmission-Id` and `Paypal-Transmission-Time` | `{id}\|{timestamp}\|{endpoint}\|{crc32}` | base64, RSA | [PayPal](https://developer.paypal.com/api/rest/webhooks/rest/) |
 | Generic | you choose | you choose | hex or base64 | HMAC with SHA-1, 256, 384 or 512 |
 
-The named providers use HMAC-SHA256, except Twilio, which uses HMAC-SHA1 unless a shared key is set to SHA-256.
+The senders with a shared secret use HMAC-SHA256, except Twilio, which uses HMAC-SHA1 unless a shared key is set to SHA-256.
 
 For Twilio, `{url}` is the full address and `{params}` the form fields: sorted by name, each name followed by its value, with nothing in between. For a JSON body, `{params}` is empty and the address carries the hash of the body.
+
+Square and HubSpot sign the full address and then the raw body, so they need `--url` too. HubSpot also signs the request method, which is always POST for webhooks, and its time is in milliseconds. This is version 3 of its signature; the older ones are not checked.
+
+Meta uses the same header and rule as GitHub, so either choice gives the same answer. hookwhy picks Meta when the saved request has Meta's user agent.
 
 Standard Webhooks and Svix do not use the text of the secret as the key. The key is the secret with `whsec_` removed and the rest decoded from base64. Their header can hold several entries separated by spaces; hookwhy checks every `v1` entry. Use `standardwebhooks` for any sender that follows that specification, including a GitLab webhook that has a signing token.
 
@@ -693,7 +759,7 @@ It looks for one cause first, then two together. How the signature is written an
 - A reproduced cause tells you which change explains the signature. It does not tell you which line or proxy made that change.
 - When two changes give the same bytes, it shows one and lists the other.
 - For bodies over 1 MB it looks for one cause only.
-- Schemes that use public keys, such as Discord or PayPal, are not supported. That includes the `v2a` entries of Standard Webhooks; hookwhy says so when a header has only those.
+- For senders that sign with a private key it cannot say what the signature should have been, only whether a message fits it. The older `v1a` entries of Standard Webhooks are not checked.
 - For Twilio it cannot guess a different path, or a host name that is not in the request headers. Twilio signs the address of a JSON request and not the body, so without `bodySHA256` in the address nothing shows whether the body was changed; hookwhy says so.
 - GitLab's older secret token (`X-Gitlab-Token`) is a plain value, not a signature, so there is nothing to explain. hookwhy says so when it sees one.
 - `compare` lines the two copies up byte by byte. When they differ in more than 1,000 bytes (100 for copies over 200 KB together), it shows the whole stretch that differs as one block. It names a known change only when that change gives exactly the other copy.
@@ -704,7 +770,7 @@ It looks for one cause first, then two together. How the signature is written an
 
 - hookwhy does not talk to any provider. It has no accounts, keys or network calls of its own.
 - The signature rules come from each provider's public docs, linked in the table above. The tests use the examples those docs publish, where they exist.
-- Stripe, Shopify and Paddle publish no complete example with a secret, so their tests use signatures made locally in the way their docs describe. Svix is tested with the example in its docs, and Standard Webhooks with the example in the tests of its JavaScript library. Twilio is tested with the examples in the tests of its Node library. Nothing has been checked against live deliveries from any provider, GitLab included.
+- Stripe, Shopify and Paddle publish no complete example with a secret, so their tests use signatures made locally in the way their docs describe. Svix is tested with the example in its docs, and Standard Webhooks with the example in the tests of its JavaScript library. Twilio is tested with the examples in the tests of its Node library, and Square, LINE and Bitbucket with the examples in their docs. SendGrid is tested with the example in the tests of its Node library, and the `v2a` entries of Standard Webhooks with the example in the specification. Discord and PayPal are tested with keys made for each test run. HubSpot, Zoom, Meta, Linear, Notion and Dropbox are tested with signatures made locally by the rule in their docs. Nothing has been checked against live deliveries from any provider, GitLab included.
 - `replay --resign` and the examples on the web page sign requests locally with the secret you give. That is the same calculation the provider does, but it is not the provider signing.
 - The printed framework code is run inside the real frameworks in the tests. It is a starting point for your handler, not a maintained library.
 
@@ -724,11 +790,13 @@ These were chosen while building, each the cautious option. Any of them is easy 
 
 | Decision | What was chosen | Other options |
 | --- | --- | --- |
-| Which senders to add | Standard Webhooks (which also covers GitLab signing tokens), Svix, Paddle and Twilio. | Leave any of them out. |
+| Which senders to add | Standard Webhooks (which also covers GitLab signing tokens), Svix, Paddle and Twilio first, then Square, HubSpot, Zoom, Meta, LINE, Bitbucket, Linear, Notion and Dropbox. Each one has a rule on a public page of the sender. | Leave any of them out. |
+| Senders that sign with a private key | The public key goes where the secret goes, in `--secret-env` and the other options, and in the same box of the page. The scheme id for the `v2a` entries is `standardwebhookskey`. | Separate options such as `--public-key`. |
+| The certificate of PayPal | You download it and give it to hookwhy, which makes no requests of its own. | Download it, after checking that the address is on paypal.com. |
 | The address of a saved Twilio request | Worked out from the saved headers, taking https when they do not say, and the output names the address it used. | Always ask for `--url`. |
 | The address for `replay --resign` with Twilio | The one in `--to`, because that is what your local app sees. `--url` changes it. | Keep the original address. |
 | Paddle's time window | 5 seconds, the limit Paddle's own libraries use. An older saved request reports "match, but too old" unless you pass `--tolerance` or `--now`. | 300 seconds, like the other senders. |
-| Names | Commands `compare` and `list`. Options `--sent-file`, `--received-file`, `--other-secret`, `--other-secret-env`, `--other-secret-file`, `--id`, `--id-header`, `--url`. Scheme ids `standardwebhooks`, `svix`, `paddle`, `twilio`. | Any other names; they are in one place, `src/cli/main.ts` and `src/core/schemes.ts`. |
+| Names | Commands `compare` and `list`. Options `--sent-file`, `--received-file`, `--other-secret`, `--other-secret-env`, `--other-secret-file`, `--id`, `--id-header`, `--url`. Scheme ids `standardwebhooks`, `svix`, `paddle`, `twilio`, `square`, `hubspot`, `zoom`, `line`, `bitbucket`, `linear`, `notion`, `dropbox`, `meta`. | Any other names; they are in one place, `src/cli/main.ts` and `src/core/schemes.ts`. |
 | Result when another secret signed the request | "NO MATCH as given" with the cause "Another secret signed this request", exit code 1, because the main secret is the one your code uses. | A match with exit code 0. |
 | When the other secrets are tried | Only after the main secret explains nothing. | Always, reporting every secret that fits. |
 | Exit codes of `compare` | 0 for the same, 1 for different, like `diff`. | Always 0. |
@@ -746,15 +814,15 @@ npm test
 
 The tests use the published examples from GitHub's and Slack's docs, Razorpay's Node library and the HMAC RFCs. Stripe and Shopify do not publish a full example with a secret, so those are tested with signatures made separately with `node:crypto`. Every scheme is run against the body, secret and coding mistakes above. The printed code is run for every framework.
 
-The three Python framework tests need Flask, Django and FastAPI. They are skipped when those are not installed, and the summary shows them as skipped. To run them too:
+The Ruby, PHP and Go tests need Ruby 3.1, PHP 8 and Go 1.22 or later. The three Python framework tests need Flask, Django and FastAPI. Each is skipped when its language or package is not installed, and the summary shows it as skipped. To run the Python ones too:
 
 ```bash
 python3 -m venv .venv
-.venv/bin/pip install flask django fastapi httpx
+.venv/bin/pip install flask django fastapi httpx cryptography
 npm test
 ```
 
-GitHub Actions installs them and runs everything on Node 22 and 24 for each push.
+GitHub Actions has all of them and runs everything on Node 22 and 24 for each push, with no test skipped. The Ruby code is called as a Rack app, which is also how Rails calls it; no test starts Rails itself.
 
 `npm test` builds the tool and the page, then runs every test. `npm run serve` builds the page and docs and serves them on 127.0.0.1. To run one file: `npm run build && npm run build:web && node --test test/causes.test.mjs`.
 

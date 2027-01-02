@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { explain, resolveScheme } from "../dist/core/index.js";
-import { buf, headersFor, keyOf, mac, message, NOW, SCHEMES, SECRETS, TIMED, WITH_ID, wrap } from "./helpers.mjs";
+import { BASE64, buf, headersFor, keyOf, mac, message, NOW, SCHEMES, SECRETS, TIMED, WITH_ID, wrap } from "./helpers.mjs";
 
 const JSON_BODY = '{"id":"evt_example","amount":1.0,"name":"Zoë","url":"https://example.com/a","tags":[],"list":[1,{"k":null}]}';
 const pretty = `{
@@ -101,7 +101,7 @@ for (const scheme of SCHEMES) {
       assert.equal(r.computed.status, expected.length ? "explained" : "same", `${scheme}: ${name}`);
       assert.deepEqual(ids(r.computed.explanation), expected, `${scheme}: ${name}`);
     };
-    const right = scheme === "shopify" || WITH_ID.includes(scheme) ? "base64" : "hex";
+    const right = BASE64.includes(scheme) ? "base64" : "hex";
     const swapped = right === "hex" ? "base64" : "hex";
     const digest = (m, k = key, encoding = right) => wrap(scheme, mac({ key: k, message: m, encoding }));
     await own(digest(message(scheme, JSON_BODY)), [], "correct");

@@ -149,3 +149,47 @@ test("replay refuses a name that points outside this computer", async () => {
     await assert.rejects(replay(capture, "http://looks-local.test:9/", { allowRemote: false, resolve }), /--allow-remote/);
   }
 });
+
+test("listen --forward gives the app's answer back, and --status answers as told", async () => {
+  const received = [];
+  const app = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    received.push({ url: req.url, host: req.headers.host, custom: req.headers["x-custom"], body: Buffer.concat(chunks) });
+    res.writeHead(req.url.startsWith("/bad") ? 401 : 201).end("from the app");
+  });
+  await new Promise((r) => app.listen(0, "127.0.0.1", r));
+  const origin = `http://127.0.0.1:${app.address().port}`;
+  const children = [];
+  const listening = async (args) => {
+    const child = start(["listen", "--port", "0", "--dir", "forwarded", ...args]);
+    children.push(child);
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    for (let i = 0; i < 400 && !/Listening on \S+/.test(out); i++) await new Promise((r) => setTimeout(r, 25));
+    return { at: /Listening on (\S+)/.exec(out)[1], out: () => out };
+  };
+  const send = async (at, path) => {
+    const r = await fetch(at + path, { method: "POST", headers: { "X-Custom": "kept", Connection: "close" }, body: Buffer.from([0xff, 0, 1]) });
+    return [r.status, await r.text()];
+  };
+  try {
+    const [root, fixed, status, dead] = await Promise.all([listening(["--forward", origin]), listening(["--forward", `${origin}/bad`]), listening(["--status", "503"]), listening(["--forward", "http://127.0.0.1:9/"])]);
+    assert.deepEqual(await send(root.at, "/in?x=1"), [201, "from the app"]);
+    assert.deepEqual(received[0], { url: "/in?x=1", host: new URL(origin).host, custom: "kept", body: Buffer.from([0xff, 0, 1]) });
+    assert.deepEqual(await send(fixed.at, "/in?x=1"), [401, "from the app"]);
+    assert.equal(received[1].url, "/bad?x=1");
+    assert.deepEqual(await send(status.at, "/"), [503, "answered with 503 by hookwhy\n"]);
+    // The request is saved even when nothing is there to take it.
+    assert.equal((await send(dead.at, "/"))[0], 502);
+    assert.match(dead.out(), /not delivered/);
+    assert.equal((await readdir(join(dir, "forwarded"))).length, 4);
+  } finally {
+    for (const child of children) child.kill("SIGTERM");
+    app.close();
+  }
+  for (const args of [["--forward", "nowhere"], ["--forward", "http://127.0.0.1:4400/"], ["--status", "99"], ["--status", "500", "--forward", origin]]) {
+    const r = await run(["listen", ...args]);
+    assert.equal(r.code, 2, args.join(" "));
+  }
+});

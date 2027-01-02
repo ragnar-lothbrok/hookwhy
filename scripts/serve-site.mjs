@@ -6,7 +6,7 @@ import { extname, join, normalize, sep } from "node:path";
 
 const root = join(import.meta.dirname, "..", "site");
 const port = Number(process.argv[2] ?? 4410);
-const types = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8" };
+const types = { ".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".xml": "application/xml", ".txt": "text/plain; charset=utf-8" };
 
 const server = createServer(async (req, res) => {
   try {

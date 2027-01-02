@@ -22,12 +22,15 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - run: pip install flask django fastapi httpx
+      # Ruby, PHP and Go come with this runner.
+      - run: ruby -v && php -v && go version
+      - run: pip install flask django fastapi httpx cryptography
       - run: npm ci
       - run: npm test
         env:
           PYTHON: python
           REQUIRE_PYTHON_FRAMEWORKS: "1"
+          REQUIRE_LANGUAGES: "1"
       - if: matrix.node == 24
         uses: actions/upload-pages-artifact@v5
         with:

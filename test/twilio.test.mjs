@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { detectScheme, explain, guessUrl, resolveScheme, SCHEMES, schemeFor, sign, utf8 } from "../dist/core/index.js";
-import { mac, SCHEMES as BODY_SCHEMES, TWILIO, twilioSignature } from "./helpers.mjs";
+import { KEYED, mac, SCHEMES as BODY_SCHEMES, TWILIO, twilioSignature, WITH_URL } from "./helpers.mjs";
 
 const { secret, url } = TWILIO;
 const FORM = "To=%2B15550100&Body=caf%C3%A9+au+lait&From=%2B15550199&Empty=&Tag=b&Tag=a&Tag=b";
@@ -15,7 +15,7 @@ const check = (input) => explain({ scheme: "twilio", secret, url, body: utf8(FOR
 const ids = (r) => r.explanation?.causes.map((c) => c.id);
 
 test("every scheme in the code is covered by the test lists", () => {
-  assert.deepEqual(Object.keys(SCHEMES).sort(), [...BODY_SCHEMES, "twilio"].sort());
+  assert.deepEqual(Object.keys(SCHEMES).sort(), [...BODY_SCHEMES, ...Object.keys(WITH_URL), ...Object.keys(KEYED), "twilio"].sort());
 });
 
 test("the values from the tests of Twilio's own Node library match", async () => {

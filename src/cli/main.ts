@@ -2,12 +2,12 @@
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import {
-  compare, detectScheme, explain, FRAMEWORKS, type Framework, type GenericOptions, guessUrl, resolveScheme, SCHEMES, type Scheme, schemeFor, type SchemeId, sign, snippet, toBase64,
+  compare, detectScheme, explain, FRAMEWORKS, type Framework, type GenericOptions, guessUrl, parseRequest, resolveScheme, SCHEMES, type Scheme, schemeFor, type SchemeId, sign, snippet, toBase64,
 } from "../core/index.js";
 import { type Capture, headerMap, listCaptures, loadCapture } from "./capture.js";
 import { listen } from "./listen.js";
 import { printComparison, printReport } from "./print.js";
-import { replay } from "./replay.js";
+import { isLoopback, replay } from "./replay.js";
 
 const HELP = `hookwhy: find out why a webhook signature does not match
 
@@ -23,12 +23,16 @@ verify
                          (found from the headers when left out)
   --body-file FILE       the raw body, or - for standard input
   --capture NAME         a saved request: an id, a file, or latest
+  --request-file FILE    a curl command, a raw HTTP request or header lines;
+                         add --body-file when the body is not in it
   -H, --header "N: V"    a request header; repeat as needed
   --signature TEXT       the signature header value, instead of --header
   --timestamp TEXT       the timestamp header value, or the one your code used
   --id TEXT              the message id header value, for schemes that sign it
   --url URL              the full address the sender called, for schemes that
-                         sign it (Twilio); worked out from a capture if left out
+                         sign it; worked out from a capture if left out
+  --endpoint ID          the webhook or endpoint id, for senders that sign it but
+                         do not send it (PayPal, Standard Webhooks v2a)
   --computed TEXT        the signature your own code calculated
   --tolerance SECONDS    allowed age of the timestamp
   --now SECONDS          pretend this is the current time
@@ -48,6 +52,10 @@ compare
 listen
   --port N               default 4400
   --dir DIR              where to save requests (default .hookwhy)
+  --forward URL          also send each request to your app, and answer the
+                         sender with what your app says
+  --status CODE          answer with this HTTP status, to see a sender retry
+  --allow-remote         allow a --forward address that is not on this computer
   --scheme NAME          with a secret, also check each request as it arrives
   --tolerance SECONDS    allowed age of the timestamp
 
@@ -70,6 +78,9 @@ secret (verify, listen --scheme, replay --resign)
   --secret-env NAME      read it from an environment variable
   --secret-file FILE     read it from a file, byte for byte
   --secret TEXT          visible in your shell history; use for tests only
+
+senders that sign with a private key (discord, sendgrid, standardwebhookskey,
+paypal): give the sender's public key or certificate as the secret
 
 a second secret (verify), to learn which one signed the request; repeat as needed
   --other-secret-env NAME   --other-secret-file FILE   --other-secret TEXT
@@ -103,7 +114,7 @@ async function main(argv: string[]): Promise<number> {
       scheme: text, "body-file": text, capture: text, header: { type: "string", multiple: true, short: "H" }, signature: text, timestamp: text,
       computed: text, tolerance: text, now: text, fix: text, framework: text, full: flag, json: flag, port: text, dir: text, to: text, resign: flag,
       "allow-remote": flag, "secret-env": text, "secret-file": text, secret: text, algorithm: text, encoding: text, prefix: text, template: text,
-      "signature-header": text, "timestamp-header": text, "id-header": text, id: text, url: text, "sent-file": text, "received-file": text,
+      "signature-header": text, "timestamp-header": text, "id-header": text, id: text, url: text, endpoint: text, "request-file": text, forward: text, status: text, "sent-file": text, "received-file": text,
       "other-secret": { type: "string", multiple: true }, "other-secret-env": { type: "string", multiple: true }, "other-secret-file": { type: "string", multiple: true }, help: { type: "boolean", short: "h" }, version: flag,
     },
   });
@@ -165,11 +176,21 @@ async function main(argv: string[]): Promise<number> {
   const signsUrl = (s: Scheme) => s.template.includes("{url}");
 
   if (command === "verify") {
-    if ((o["body-file"] === undefined) === (o.capture === undefined)) throw new Usage("Add either --body-file or --capture.");
+    const sources = [o["body-file"], o.capture].filter((v) => v !== undefined).length;
+    if (sources > 1 || (o.capture !== undefined && o["request-file"] !== undefined) || (!sources && o["request-file"] === undefined)) throw new Usage("Add one of --body-file, --capture or --request-file.");
+    if (o["body-file"] === "-" && o["request-file"] === "-") throw new Usage("Only one of the two files can come from standard input.");
     let body: Uint8Array;
     let headers: Record<string, string> = {};
     let path: string | undefined;
-    if (o.capture !== undefined) {
+    let address: string | undefined;
+    const read: string[] = [];
+    if (o["request-file"] !== undefined) {
+      const request = parseRequest(new Uint8Array(o["request-file"] === "-" ? await stdin() : await readFile(o["request-file"])));
+      if (!request.body && o["body-file"] === undefined) throw new Usage(`The request in ${o["request-file"]} has no body${request.notes.length ? ` that can be used. ${request.notes.join(" ")}` : ". Add it with --body-file."}`);
+      body = o["body-file"] === undefined ? request.body! : o["body-file"] === "-" ? await stdin() : await readFile(o["body-file"]);
+      ({ headers, path, url: address } = request);
+      if (o["body-file"] === undefined) read.push(...request.notes);
+    } else if (o.capture !== undefined) {
       const capture = await loadCapture(dir, o.capture);
       body = Buffer.from(capture.bodyBase64, "base64");
       headers = headerMap(capture);
@@ -183,16 +204,17 @@ async function main(argv: string[]): Promise<number> {
       headers[line.slice(0, at).trim().toLowerCase()] = line.slice(at + 1).trim();
     }
     const chosen = scheme(o.scheme ?? detectScheme(headers));
-    const guessed = o.url === undefined && path !== undefined && signsUrl(chosen) ? guessUrl(headers, path) : undefined;
+    const guessed = o.url === undefined && address === undefined && path !== undefined && signsUrl(chosen) ? guessUrl(headers, path) : undefined;
     const framework = oneOf("--fix", o.fix, Object.keys(FRAMEWORKS) as Framework[]);
     const input = new Uint8Array(body);
     const others = await otherSecrets();
     const report = await explain({
-      scheme: chosen.id, secret: await needSecret(), otherSecrets: others.map((s) => s.value), body: input, headers, signature: o.signature, timestamp: o.timestamp, id: o.id, url: o.url ?? guessed,
+      scheme: chosen.id, secret: await needSecret(), otherSecrets: others.map((s) => s.value), body: input, headers, signature: o.signature, timestamp: o.timestamp, id: o.id, url: o.url ?? address ?? guessed, endpoint: o.endpoint,
       computed: o.computed,
       now: o.now === undefined ? undefined : whole("--now", o.now),
       toleranceSeconds: generic.toleranceSeconds, generic,
     });
+    report.notes.push(...read);
     if (guessed) report.notes.push(`The address was worked out from the saved headers: ${guessed}. If that is not what is set at the sender, give the right one with --url.`);
     const code = framework && snippet(report.scheme, framework);
     if (o.json) {
@@ -243,18 +265,47 @@ async function main(argv: string[]): Promise<number> {
 
   if (command === "listen") {
     const check = o.scheme ? scheme(o.scheme) : undefined;
+    if (check?.endpointName && !o.endpoint) throw new Usage(`Add --endpoint with the ${check.endpointName.toLowerCase()}. ${check.name} signs it but does not send it.`);
     const secret = check ? await needSecret() : undefined;
     const port = o.port === undefined ? 4400 : whole("--port", o.port);
     if (port > 65535) throw new Usage("--port must be 65535 or less.");
+    if (o.forward !== undefined && o.status !== undefined) throw new Usage("Use --forward or --status, not both.");
+    const status = o.status === undefined ? undefined : whole("--status", o.status);
+    if (status !== undefined && (status < 200 || status > 599)) throw new Usage("--status must be from 200 to 599.");
+    if (o.forward !== undefined && !/^https?:\/\//i.test(o.forward)) throw new Usage(`This is not a full address: ${o.forward}. It must start with http:// or https://.`);
+    const forward = o.forward === undefined ? undefined : new URL(o.forward);
+    if (forward && (forward.hostname === "localhost" || isLoopback(forward.hostname)) && Number(forward.port) === port) throw new Usage("--forward points back at this listener.");
+    /** The path of the address given, or the one that was called when there is none. The query string is kept. */
+    const target = (path: string) => {
+      const called = new URL(path, "http://x");
+      const to = new URL(forward!);
+      if (to.pathname === "/") to.pathname = called.pathname;
+      if (!to.search) to.search = called.search;
+      return to.href;
+    };
+    const answer = forward
+      ? async (capture: Capture) => {
+          const to = target(capture.path);
+          try {
+            const result = await replay(capture, to, { allowRemote: o["allow-remote"] ?? false });
+            console.log(`${capture.id} -> ${to}: HTTP ${result.status}`);
+            return result;
+          } catch (error) {
+            console.log(`${capture.id} -> ${to}: not delivered. ${(error as Error).message}`);
+            return { status: 502, body: "hookwhy saved this request, but could not pass it on\n" };
+          }
+        }
+      : status === undefined ? undefined : async () => ({ status, body: `answered with ${status} by hookwhy\n` });
     const server = await listen({
       port,
       dir,
+      answer,
       onCapture: async (capture: Capture) => {
         const body = new Uint8Array(Buffer.from(capture.bodyBase64, "base64"));
         console.log(`${capture.receivedAt}  ${capture.method} ${capture.path}  ${body.length} bytes  ${capture.id}`);
         if (!check) return;
         const headers = headerMap(capture);
-        const report = await explain({ scheme: check.id, secret: secret!, body, headers, url: signsUrl(check) ? guessUrl(headers, capture.path) : undefined, toleranceSeconds: generic.toleranceSeconds, generic });
+        const report = await explain({ scheme: check.id, secret: secret!, body, headers, url: signsUrl(check) ? guessUrl(headers, capture.path) : undefined, endpoint: o.endpoint, toleranceSeconds: generic.toleranceSeconds, generic });
         console.log(report.status === "valid" ? "  signature matches" : printReport(report, body, false).replace(/^/gm, "  "));
       },
     });

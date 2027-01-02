@@ -102,7 +102,7 @@ test("the README names every scheme, and the decisions it made for the owner", a
     assert.ok(readme.includes(`\`${scheme.id}\``), scheme.id);
     if (scheme.id === "generic") continue;
     assert.ok(table.toLowerCase().includes(`\`${scheme.signatureHeader}\``), scheme.signatureHeader);
-    assert.ok(table.includes(`\`${scheme.template}\``), `${scheme.id} template`);
+    assert.ok(table.replaceAll("\\|", "|").includes(`\`${scheme.template}\``), `${scheme.id} template`);
     for (const doc of scheme.docs.slice(0, 1)) assert.ok(table.includes(doc.url), doc.url);
   }
   assert.match(readme, /\n## Decisions made for the owner to confirm\n/);

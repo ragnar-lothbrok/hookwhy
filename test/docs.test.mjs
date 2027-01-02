@@ -20,7 +20,7 @@ test("the pages load nothing from outside and their links work", () => {
   for (const [name, page] of Object.entries(html)) {
     assert.doesNotMatch(page, /<script|<iframe|<img|<form|\son\w+=|style=|@import|\burl\(/i, name);
     assert.match(page, /Content-Security-Policy" content="default-src 'none'; style-src 'self';/, name);
-    assert.deepEqual([...page.matchAll(/<link[^>]+href="([^"]+)"/g)].map((m) => m[1]), ["style.css"], name);
+    assert.deepEqual([...page.matchAll(/<link[^>]+href="([^"]+)"/g)].map((m) => m[1]), [`https://ragnar-lothbrok.github.io/hookwhy/docs/${name === "index.html" ? "" : name}`, "../icon.svg", "theme.css", "style.css"], name);
     for (const [, href] of page.matchAll(/<a href="([^"]+)"/g)) {
       if (href === "../" || href.startsWith("https://")) continue;
       const [file, anchor] = href.split("#");
@@ -48,7 +48,7 @@ test("the overview lists every scheme as the code defines it", () => {
   for (const scheme of Object.values(core.SCHEMES)) {
     assert.ok(page.includes(scheme.name.toLowerCase()), scheme.name);
     assert.ok(page.includes(scheme.signatureHeader), scheme.signatureHeader);
-    assert.ok(page.includes(scheme.template), scheme.template);
+    assert.ok(page.includes(scheme.template.toLowerCase()), scheme.template);
     if (scheme.timestampHeader) assert.ok(page.includes(scheme.timestampHeader), scheme.timestampHeader);
   }
 });

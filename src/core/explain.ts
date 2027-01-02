@@ -2,9 +2,10 @@ import { type Bytes, concat, equal, firstDifference, toBase64, toHex } from "./b
 import { Hmac, sha256 } from "./hmac.js";
 import { bodyHashIn, hashOf, isForm, withBodyHash } from "./address.js";
 import { adviceFor } from "./advice.js";
+import { isPublicKey, Verifier } from "./publickey.js";
 import { type GenericOptions, resolveScheme, type Scheme, schemeFor, type SchemeId } from "./schemes.js";
 import {
-  type Address, bodyVariants, type CauseId, type Change, decodedKey, type Direction, keyFor, type Message, messageVariants, paramVariants, readSignature, secretVariants, type Target, type Variant,
+  type Address, bodyVariants, type CauseId, checksumVariants, type Change, decodedKey, type Direction, keyFor, type Message, messageVariants, paramVariants, readSignature, secretVariants, type Target, type Variant,
 } from "./variants.js";
 
 export interface VerifyInput {
@@ -21,6 +22,8 @@ export interface VerifyInput {
   id?: string;
   /** The full address the sender called, for schemes that sign it. */
   url?: string;
+  /** The id the sender gave the webhook or endpoint, for schemes that sign it. It is not in the request. */
+  endpoint?: string;
   /** Other secrets that may have signed the request, such as the one from before a change. Tried only when `secret` explains nothing. */
   otherSecrets?: string[];
   /** The signature your own code calculated, if you have it. */
@@ -62,7 +65,7 @@ export interface Report {
   /** Set when a signature was reproduced, with or without changes. */
   explanation?: Explanation;
   /** What the documented scheme signs for the inputs given. */
-  expected?: { signedBytes: Bytes; signature: string };
+  expected?: { signedBytes: Bytes; /** Left out when only the sender can sign, with its private key. */ signature?: string };
   /** Facts seen in the input. They are hints, not reproduced causes. */
   notes: string[];
   /** What is left when nothing reproduced the signature. */
@@ -78,6 +81,7 @@ interface Parsed {
   timestamp?: string;
   id?: string;
   address?: Address;
+  endpoint?: string;
   /** The body is JSON, so a scheme that signs form fields signs the address only. */
   json?: boolean;
   bodyHint?: string;
@@ -105,15 +109,22 @@ export async function explain(input: VerifyInput): Promise<Report> {
   if (needsUrl && url) parsed.address = { url, hosts, ...(noHash ? { hashed: withBodyHash(url, await hashOf(input.body)) } : {}) };
   const timed = scheme.template.includes("{timestamp}");
   const needsId = scheme.template.includes("{id}");
+  parsed.endpoint = input.endpoint?.trim() || undefined;
+  if (scheme.endpointName && !parsed.endpoint)
+    parsed.problem ??= `The ${scheme.endpointName.toLowerCase()} is missing. ${scheme.name} signs it, but does not send it with the request. Copy it from the webhook's settings at the sender.`;
+  if (scheme.publicKey && !isPublicKey(input.secret, scheme.publicKey)) parsed.problem ??= badKey(scheme, input.secret);
 
-  if (input.secret === "") report.notes.push("The secret is empty. Check that the environment variable is set where your code runs.");
+  if (input.secret === "" && !scheme.publicKey) report.notes.push("The secret is empty. Check that the environment variable is set where your code runs.");
   noteSecret(scheme, input.secret, report.notes);
 
-  if ((!timed || parsed.timestamp) && (!needsId || parsed.id) && (!needsUrl || parsed.address)) {
-    const [message] = messageVariants(scheme, parsed.timestamp, input.body, undefined, parsed.id, parsed.address).standard;
+  if ((!timed || parsed.timestamp) && (!needsId || parsed.id) && (!needsUrl || parsed.address) && (!scheme.endpointName || parsed.endpoint)) {
+    const [message] = messageVariants(scheme, parsed.timestamp, input.body, undefined, parsed.id, parsed.address, parsed.endpoint).standard;
     const signedBytes = concat(message!.before, signedParts(scheme, input.body, "received", parsed)[0]!.value, message!.after);
-    const digest = await new Hmac(keyFor(scheme, input.secret)).digest(scheme.algorithm, signedBytes);
-    report.expected = { signedBytes, signature: scheme.prefix + (scheme.encoding === "hex" ? toHex(digest) : toBase64(digest)) };
+    report.expected = { signedBytes };
+    if (!scheme.publicKey) {
+      const digest = await new Hmac(keyFor(scheme, input.secret)).digest(scheme.algorithm, signedBytes);
+      report.expected.signature = scheme.prefix + (scheme.encoding === "hex" ? toHex(digest) : toBase64(digest));
+    }
   }
   if (timed && !parsed.timestamp) {
     const layout = scheme.layout;
@@ -141,7 +152,8 @@ export async function explain(input: VerifyInput): Promise<Report> {
     return undefined;
   };
 
-  if (input.computed?.trim()) {
+  if (scheme.publicKey && input.computed?.trim()) report.notes.push(`${scheme.name} signs with a private key that only it has, so your code cannot calculate the signature. Your code has to verify it with the public key.`);
+  else if (input.computed?.trim()) {
     // A label such as "v1=" or "v1," is not part of the value, so drop it quietly.
     const label = scheme.layout?.kind === "pairs" ? `${scheme.layout.signature}=` : scheme.layout ? `${scheme.layout.version},` : "";
     const trimmed = input.computed.trim();
@@ -226,7 +238,11 @@ function parse(scheme: Scheme, input: VerifyInput, headers: Record<string, strin
     if (targets.length) return { targets, timestamp, id };
     const other = versions.find((v) => v && v[1] !== layout.version)?.[1];
     const problem = other
-      ? `The header only has ${other} entries. Those are made with a private key, not a shared secret, so this tool cannot check them. It checks the ${layout.version} entries.`
+      ? other === "v2a"
+        ? "The header only has v2a entries. Those are made with a private key, not a shared secret. Check them with the scheme standardwebhookskey and the sender's public key."
+        : other === "v1" && scheme.publicKey
+          ? "The header only has v1 entries. Those are made with a shared secret. Check them with the scheme standardwebhooks."
+          : `The header only has ${other} entries, which this tool cannot check. It checks the ${layout.version} entries.`
       : unreadable(raw, scheme);
     return { targets, timestamp, id, problem };
   }
@@ -261,7 +277,7 @@ const wrongHeader = (name: string, scheme: Scheme): Change => ({
 });
 
 function unreadable(raw: string, scheme: Scheme): string {
-  const digest = `<${scheme.algorithm} digest in ${scheme.encoding}>`;
+  const digest = scheme.publicKey ? `<signature in ${scheme.encoding}>` : `<${scheme.algorithm} digest in ${scheme.encoding}>`;
   const layout = scheme.layout;
   const wanted =
     layout?.kind === "pairs" ? `${layout.timestamp}=<seconds>${layout.separator}${layout.signature}=${digest}` : layout ? `${layout.version},${digest}` : `${scheme.prefix}${digest}`;
@@ -270,7 +286,7 @@ function unreadable(raw: string, scheme: Scheme): string {
 
 /** The part of the message that comes from the body: the body itself, or its form fields. */
 const signedParts = (scheme: Scheme, body: Bytes, direction: Direction, parsed: Parsed): Variant<Bytes>[] =>
-  scheme.template.includes("{params}") ? paramVariants(body, direction, parsed.json ?? false) : bodyVariants(body, direction);
+  scheme.template.includes("{params}") ? paramVariants(body, direction, parsed.json ?? false) : scheme.template.includes("{crc32}") ? checksumVariants(body, direction) : bodyVariants(body, direction);
 
 /**
  * Twilio signs the address of a JSON request, and the address holds a hash of the body.
@@ -303,7 +319,8 @@ async function find(
 ): Promise<Explanation | undefined> {
   const secrets = secretVariants(secret, direction, scheme);
   const bodies = signedParts(scheme, input.body, direction, parsed);
-  const { standard, window } = messageVariants(scheme, parsed.timestamp, input.body, input.timestamp?.trim(), parsed.id, parsed.address);
+  const { standard, window } = messageVariants(scheme, parsed.timestamp, input.body, input.timestamp?.trim(), parsed.id, parsed.address, parsed.endpoint);
+  const verifiers = scheme.publicKey ? new Map(secrets.map((s) => [s, new Verifier(scheme.publicKey!, s.value, scheme.hashFirst)])) : undefined;
   const hmacs = new Map(secrets.map((s) => [s, new Hmac(s.value)]));
   const algorithms = [...new Set(targets.map((t) => t.algorithm))];
   const kinds = new Set(report.tried.kinds);
@@ -324,6 +341,10 @@ async function find(
       const hits = await Promise.all(
         batch.map(async (c) => {
           const bytes = concat(c.message.before, c.body.value, c.message.after);
+          if (verifiers) {
+            for (const target of targets) if (await verifiers.get(c.secret)!.matches(bytes, target.digest)) return { c, bytes, target };
+            return undefined;
+          }
           for (const algorithm of algorithms) {
             const digest = await hmacs.get(c.secret)!.digest(algorithm, bytes);
             const target = targets.find((t) => t.algorithm === algorithm && equal(t.digest, digest));
@@ -350,12 +371,17 @@ async function find(
         signedBody: c.body.value,
         secretChanged: c.secret.changes.length > 0,
         secretIndex: 0,
-        // Form fields are not the body, so an offset between the two would mean nothing.
-        bodyDiffersAt: scheme.template.includes("{params}") ? undefined : firstDifference(c.body.value, input.body),
+        // Form fields and a checksum are not the body, so an offset between the two would mean nothing.
+        bodyDiffersAt: /\{(params|crc32)\}/.test(scheme.template) ? undefined : firstDifference(c.body.value, input.body),
       };
     }
   }
   return undefined;
+}
+
+function badKey(scheme: Scheme, text: string): string {
+  const start = text.trim() ? "This cannot be read as a public key." : "The public key is missing.";
+  return `${start} ${scheme.name} signs with a private key that only it has, and you check with its public key. Use ${scheme.secretName}.`;
 }
 
 function toCause(change: Change, also: Change[], direction: Direction, scheme: Scheme): Cause {
@@ -368,6 +394,7 @@ function noteSecret(scheme: Scheme, secret: string, notes: string[]): void {
   else if (scheme.id === "stripe" && s && !s.includes("whsec_")) notes.push("Stripe signing secrets start with whsec_. This one does not.");
   if (scheme.id === "slack" && /^(xox[a-z]-|xapp-)/.test(s)) notes.push("The secret looks like a Slack token. Requests are signed with the app's signing secret.");
   if (scheme.id === "razorpay" && /^rzp_(test|live)_/.test(s)) notes.push("The secret looks like a Razorpay API key ID. Webhooks are signed with the webhook secret.");
+  if (scheme.id === "notion" && s && !s.startsWith("secret_")) notes.push("Notion's verification tokens start with secret_. This one does not.");
   if (scheme.id === "paddle" && s && !s.startsWith("pdl_ntfset_")) notes.push("Paddle's secret keys for notification destinations start with pdl_ntfset_. This one does not.");
   if (scheme.id === "twilio" && /^(AC|SK)[0-9a-f]{32}$/i.test(s)) notes.push("The secret looks like a Twilio SID, which is a name and not a secret. Requests are signed with the Auth Token or a shared key's secret.");
   if (scheme.secretKey === "base64" && s && !decodedKey(s))
@@ -407,7 +434,13 @@ async function hints(report: Report, input: VerifyInput, parsed: Parsed): Promis
 }
 
 function remaining(scheme: Scheme, severalSecrets: boolean): string[] {
-  const list = [
+  const list = scheme.publicKey ? [
+    `The public key of another application or account. Copy it again: ${scheme.secretName}.`,
+    ...(scheme.endpointName ? [`Another ${scheme.endpointName.toLowerCase()}. Copy it from the settings of the webhook that sent this request.`] : []),
+    "A body changed in a way that cannot be undone, such as reordered keys, 1.0 turned into 1, or fields added, removed or cut off.",
+    "A header and body that come from two different deliveries.",
+    "A request that did not come from the provider. Some senders make bad requests on purpose, to test that you refuse them.",
+  ] : [
     `A wrong secret. This tool cannot tell a wrong secret from a changed body. Copy it again: ${scheme.secretName}.`,
     ...(severalSecrets ? [] : ["A secret that was changed lately. Give the old and the new secret together and this tool says which one signed the request."]),
     "A body changed in a way that cannot be undone, such as reordered keys, 1.0 turned into 1, or fields added, removed or cut off.",

@@ -5,13 +5,32 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="The capture file, the JSON report and the list of causes.">
-<title>File and output formats · hookwhy docs</title>
+<title>Webhook capture file and JSON report formats · hookwhy</title>
+<meta name="description" content="The webhook capture file, the JSON report and every cause id that hookwhy writes, field by field, for scripts and tests that read its output.">
+<link rel="canonical" href="https://ragnar-lothbrok.github.io/hookwhy/docs/formats.html">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="hookwhy">
+<meta property="og:title" content="Webhook capture file and JSON report formats · hookwhy">
+<meta property="og:description" content="The webhook capture file, the JSON report and every cause id that hookwhy writes, field by field, for scripts and tests that read its output.">
+<meta property="og:url" content="https://ragnar-lothbrok.github.io/hookwhy/docs/formats.html">
+<meta property="og:image" content="https://ragnar-lothbrok.github.io/hookwhy/preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A broken wax seal beside the words: webhook signature does not match? Find out why.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../icon.svg">
+<link rel="stylesheet" href="theme.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header>
-<p class="brand"><span aria-hidden="true">≠</span> hookwhy docs</p>
+<p class="brand"><span aria-hidden="true">≠</span> <a href="../">hookwhy</a></p>
+<fieldset class="theme">
+<legend>Colours</legend>
+<label><input type="radio" name="theme" id="theme-auto" autocomplete="off" checked>Auto</label>
+<label><input type="radio" name="theme" id="theme-light" autocomplete="off">Light</label>
+<label><input type="radio" name="theme" id="theme-dark" autocomplete="off">Dark</label>
+</fieldset>
 <nav aria-label="Pages"><a href="index.html">Overview</a><a href="index.html#run-it-locally">Run it locally</a><a href="cli.html">Command line</a><a href="formats.html" aria-current="page">File and output formats</a><a href="library.html">JavaScript module</a></nav>
 </header>
 <main>
@@ -65,7 +84,7 @@
   &quot;remaining&quot;: [],
   &quot;tried&quot;: { &quot;combinations&quot;: 38, &quot;kinds&quot;: [&quot;...&quot;] }
 }</code></pre>
-<div class="table"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody><tr><td><code>status</code></td><td>One of the values below.</td></tr><tr><td><code>scheme</code></td><td>The scheme that was used.</td></tr><tr><td><code>explanation</code></td><td>Present when a signature was reproduced. <code>causes</code> is empty for a plain match. <code>signedBytes</code> is what was signed, <code>signedBody</code> the body part of it, <code>bodyDiffersAt</code> the first byte that differs from your body, <code>secretChanged</code> whether the key differs from your secret, <code>secretIndex</code> which secret reproduced the signature: 0 for the main one, 1 for the first other secret, and so on.</td></tr><tr><td><code>expected</code></td><td>What the documented scheme signs for your input, and the signature that gives.</td></tr><tr><td><code>notes</code></td><td>Things seen in the input, such as a secret that looks like an API key. Hints, not causes.</td></tr><tr><td><code>remaining</code></td><td>What is left to check when nothing reproduced the signature.</td></tr><tr><td><code>tried</code></td><td>How many combinations were tried, and which kinds of cause.</td></tr><tr><td><code>computed</code></td><td>Only with <code>--computed</code>. <code>status</code> is <code>same</code>, <code>explained</code>, <code>unexplained</code> or <code>unreadable</code>, with its own <code>explanation</code>.</td></tr><tr><td><code>problem</code></td><td>Why the signature cannot be checked, when <code>status</code> is <code>cannot-check</code>.</td></tr><tr><td><code>fix</code></td><td>Only with <code>--fix</code>: <code>language</code> and <code>code</code>.</td></tr></tbody></table></div>
+<div class="table"><table><thead><tr><th>Field</th><th>Meaning</th></tr></thead><tbody><tr><td><code>status</code></td><td>One of the values below.</td></tr><tr><td><code>scheme</code></td><td>The scheme that was used.</td></tr><tr><td><code>explanation</code></td><td>Present when a signature was reproduced. <code>causes</code> is empty for a plain match. <code>signedBytes</code> is what was signed, <code>signedBody</code> the body part of it, <code>bodyDiffersAt</code> the first byte that differs from your body, <code>secretChanged</code> whether the key differs from your secret, <code>secretIndex</code> which secret reproduced the signature: 0 for the main one, 1 for the first other secret, and so on.</td></tr><tr><td><code>expected</code></td><td>What the documented scheme signs for your input, and the signature that gives. The signature is left out for senders that sign with a private key.</td></tr><tr><td><code>notes</code></td><td>Things seen in the input, such as a secret that looks like an API key. Hints, not causes.</td></tr><tr><td><code>remaining</code></td><td>What is left to check when nothing reproduced the signature.</td></tr><tr><td><code>tried</code></td><td>How many combinations were tried, and which kinds of cause.</td></tr><tr><td><code>computed</code></td><td>Only with <code>--computed</code>. <code>status</code> is <code>same</code>, <code>explained</code>, <code>unexplained</code> or <code>unreadable</code>, with its own <code>explanation</code>.</td></tr><tr><td><code>problem</code></td><td>Why the signature cannot be checked, when <code>status</code> is <code>cannot-check</code>.</td></tr><tr><td><code>fix</code></td><td>Only with <code>--fix</code>: <code>language</code> and <code>code</code>.</td></tr></tbody></table></div>
 
 <h3>Status values</h3>
 <div class="table"><table><thead><tr><th>Status</th><th>Meaning</th><th>Exit code</th></tr></thead><tbody><tr><td><code>valid</code></td><td>The signature matches.</td><td>0</td></tr><tr><td><code>outside-tolerance</code></td><td>The digest matches, but the timestamp is too old or too new.</td><td>1</td></tr><tr><td><code>explained</code></td><td>It does not match as given, and a cause was reproduced.</td><td>1</td></tr><tr><td><code>unexplained</code></td><td>It does not match, and no known cause reproduces it.</td><td>1</td></tr><tr><td><code>cannot-check</code></td><td>The signature is missing or cannot be read.</td><td>3</td></tr></tbody></table></div>

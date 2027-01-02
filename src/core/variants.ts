@@ -4,6 +4,7 @@ import {
 } from "./bytes.js";
 import { type Algorithm, DIGEST_LENGTH } from "./hmac.js";
 import { ESCAPINGS, LAYOUTS, print, sortKeys, tokenize } from "./json.js";
+import { crc32, keyVariants, readPublicSignature } from "./publickey.js";
 import type { Scheme } from "./schemes.js";
 
 export type CauseId =
@@ -236,11 +237,19 @@ export function decodedKey(secret: string): Bytes | undefined {
   return text ? fromBase64(text) : undefined;
 }
 
+/** The checksum of every form the body may have had. */
+export function checksumVariants(body: Bytes, direction: Direction): Variant<Bytes>[] {
+  const out = new ByteVariants();
+  for (const v of bodyVariants(body, direction)) out.add(crc32(v.value), ...v.changes);
+  return out.list;
+}
+
 export function keyFor(scheme: Scheme, secret: string): Bytes {
   return (scheme.secretKey === "base64" && decodedKey(secret)) || utf8(secret);
 }
 
 export function secretVariants(secret: string, direction: Direction, scheme?: Scheme): Variant<Bytes>[] {
+  if (scheme?.publicKey) return keyVariants(secret, scheme.publicKey);
   const out = new ByteVariants();
   const one = (id: CauseId, label: string, value: Bytes | undefined) => out.add(value, { id, label });
   const trimmed = secret.trim();
@@ -287,6 +296,7 @@ export interface Values {
   timestamp?: string;
   id?: string;
   url?: string;
+  endpoint?: string;
 }
 
 /**
@@ -296,10 +306,10 @@ export interface Values {
  */
 export function fillTemplate(template: string, values: Values): [string, string] | undefined {
   const sides: string[] = [];
-  for (const side of template.split(/\{body\}|\{params\}/)) {
+  for (const side of template.split(/\{body\}|\{params\}|\{crc32\}/)) {
     let out = "";
-    for (const piece of side.split(/(\{timestamp\}|\{id\}|\{url\})/)) {
-      const name = /^\{(timestamp|id|url)\}$/.exec(piece)?.[1] as keyof Values | undefined;
+    for (const piece of side.split(/(\{timestamp\}|\{id\}|\{url\}|\{endpoint\})/)) {
+      const name = /^\{(timestamp|id|url|endpoint)\}$/.exec(piece)?.[1] as keyof Values | undefined;
       const value = name ? values[name] : piece;
       if (name && !value) return undefined;
       out += value;
@@ -330,10 +340,11 @@ export function messageVariants(
   suppliedTimestamp?: string,
   id?: string,
   address?: Address,
+  endpoint?: string,
 ): { standard: Message[]; window: Message[] } {
   const standard: Message[] = [];
   const seen = new Set<string>();
-  const fill = (template: string, t: string | undefined, url = address?.url) => fillTemplate(template, { timestamp: t, id, url });
+  const fill = (template: string, t: string | undefined, url = address?.url) => fillTemplate(template, { timestamp: t, id, url, endpoint });
   const add = (template: string, t: string | undefined, changes: Change[], url?: string) => {
     const filled = fill(template, t, url);
     const key = filled?.join("{body}");
@@ -384,6 +395,11 @@ export function messageVariants(
     }
   }
 
+  if (scheme.template.includes("{crc32}")) {
+    add("{id}|{timestamp}|{crc32}", timestamp, change("message-format", "the webhook id left out of the message"));
+    return { standard, window };
+  }
+  if (scheme.template.includes("{endpoint}")) add("{id}.{timestamp}.{body}", timestamp, change("message-format", "the endpoint id left out, so the message is {id}.{timestamp}.{body}"));
   add("{body}", timestamp, change("message-format", scheme.template.includes("{params}") ? "only the form fields signed, without the address" : scheme.template.includes("{url}") ? "only the body signed, without the address" : "only the body signed, without the timestamp"));
   if (scheme.template.includes("{id}")) add("{timestamp}.{body}", timestamp, change("message-format", "the message id left out, so the message is {timestamp}.{body}"));
   const others = ["{timestamp}.{body}", "{timestamp}{body}", "{timestamp}:{body}", "v0:{timestamp}:{body}", "{body}{timestamp}", "{body}.{timestamp}", "{id}.{timestamp}.{body}", "{id}{timestamp}{body}", "{timestamp}.{id}.{body}"];
@@ -402,6 +418,7 @@ const PREFIXES = ["sha256=", "sha1=", "sha512=", "sha384=", "v0=", "v1="];
 
 /** Every way to read a piece of signature text as a digest. */
 export function readSignature(raw: string, scheme: Scheme, given: Change[] = []): Target[] {
+  if (scheme.publicKey) return readPublicSignature(raw, scheme, given);
   let text = raw.trim();
   const changes = [...given];
   const quoted = /^(["'])(.*)\1$/.exec(text);

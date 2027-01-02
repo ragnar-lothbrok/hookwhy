@@ -2,7 +2,24 @@
   "name": "hookwhy",
   "version": "0.1.0",
   "private": true,
-  "description": "Explains why a webhook signature does not match.",
+  "description": "Find out why a webhook signature does not match. Debug failed HMAC checks for Stripe, GitHub, Shopify, Slack, Twilio and more, in the browser or on the command line.",
+  "keywords": [
+    "webhook",
+    "webhooks",
+    "webhook-signature",
+    "signature-verification",
+    "hmac",
+    "hmac-sha256",
+    "debugging",
+    "developer-tools",
+    "stripe-webhooks",
+    "github-webhooks",
+    "shopify-webhooks",
+    "slack",
+    "twilio",
+    "standard-webhooks",
+    "cli"
+  ],
   "license": "MIT",
   "author": "Raghunandan Gupta",
   "repository": {
@@ -40,6 +57,7 @@
     "esbuild": "^0.28.2",
     "express": "^5.3.0",
     "fastify": "^5.12.10",
+    "hono": "^5.0.8",
     "typescript": "^7.1.2"
   }
 }

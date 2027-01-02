@@ -5,32 +5,68 @@
 <meta http-equiv="Content-Security-Policy" content="%CSP%">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="Find out why a webhook signature does not match. Stripe, GitHub, Shopify, Razorpay, Slack, Standard Webhooks, Svix, Paddle, Twilio and generic HMAC. Runs in your browser and sends nothing.">
-<title>hookwhy: why does this webhook signature not match?</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23123c4a'/%3E%3Cpath d='M8 11h16M8 21h16M20 6 12 26' stroke='%23ffd166' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<title>%TITLE%</title>
+<meta name="description" content="%DESCRIPTION%">
+<link rel="canonical" href="%URL%">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="hookwhy">
+<meta property="og:title" content="%TITLE%">
+<meta property="og:description" content="%DESCRIPTION%">
+<meta property="og:url" content="%URL%">
+<meta property="og:image" content="%URL%preview.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A broken wax seal beside the words: webhook signature does not match? Find out why.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#d9dfd6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#101715" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="%ICON%">
+<script type="application/ld+json">%FACTS%</script>
 <style>%STYLE%</style>
 </head>
 <body>
 <header class="top">
   <p class="brand"><span aria-hidden="true">≠</span> hookwhy</p>
-  <nav aria-label="More"><a href="docs/">Docs</a><a href="https://github.com/ragnar-lothbrok/hookwhy" rel="noreferrer">Source and command line tool</a></nav>
+  <nav aria-label="More"><a href="#how">How to use it</a><a href="docs/">Docs</a><a href="https://github.com/ragnar-lothbrok/hookwhy" rel="noreferrer">Source code</a></nav>
+  <fieldset class="theme">
+    <legend>Colours</legend>
+    <label><input type="radio" name="theme" id="theme-auto" autocomplete="off" checked>Auto</label>
+    <label><input type="radio" name="theme" id="theme-light" autocomplete="off">Light</label>
+    <label><input type="radio" name="theme" id="theme-dark" autocomplete="off">Dark</label>
+  </fieldset>
 </header>
 
 <main>
   <section class="intro">
-    <h1>Why does this webhook signature not match?</h1>
-    <p>Paste a request whose signature failed. hookwhy tries the usual mistakes one by one and names the one that reproduces it.</p>
+    <h1>Webhook signature does not match? Find out why.</h1>
     <div class="examples" role="group" aria-label="Load an example">
-      <span>Try a broken one:</span>
-      <button type="button" data-example="json">Parsed JSON</button>
-      <button type="button" data-example="secret">Newline in secret</button>
-      <button type="button" data-example="computed">Hex, not base64</button>
-      <button type="button" data-example="wrong">Wrong secret</button>
+      <span>Broken examples, all made up:</span>
+      <button type="button" data-example="json" aria-pressed="false">Parsed JSON</button>
+      <button type="button" data-example="secret" aria-pressed="false">Newline in secret</button>
+      <button type="button" data-example="computed" aria-pressed="false">Hex, not base64</button>
+      <button type="button" data-example="wrong" aria-pressed="false">Wrong secret</button>
     </div>
   </section>
 
   <div class="work">
-    <section class="inputs" aria-label="Request">
+    <section class="inspection" aria-label="Inspection">
+      <p id="status" class="hidden-text" role="status"></p>
+      <p id="stale" class="stale" hidden>The letter has changed since this inspection. Press "Find the cause" to look again.</p>
+      <div class="result" id="result"></div>
+    </section>
+
+    <section class="inputs" id="letter" aria-label="The letter: your request">
+      <div class="row letterhead"><h2>The letter</h2><button type="button" class="plain" id="clear">Clear, use my own</button></div>
+      <details id="paste-part">
+        <summary>Paste a whole request or curl command</summary>
+        <div class="field">
+          <label for="request">Request</label>
+          <textarea id="request" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+          <p class="help" id="request-help">A curl command, a raw HTTP request, or header lines. It is read here and never sent. You still type the secret.</p>
+          <button type="button" class="plain" id="request-go">Fill in the form from this</button>
+        </div>
+      </details>
+
       <fieldset class="providers">
         <legend>Who sent it</legend>
         <div id="schemes"></div>
@@ -44,7 +80,7 @@
       </div>
 
       <div class="field">
-        <div class="row"><label for="secret">Secret</label><button type="button" class="link" id="reveal" aria-pressed="false">Show</button></div>
+        <div class="row"><label for="secret" id="secret-label">Secret</label><button type="button" class="link" id="reveal" aria-pressed="false">Show</button></div>
         <textarea id="secret" class="masked" rows="1" autocomplete="off" autocapitalize="off" spellcheck="false" data-1p-ignore data-lpignore="true"></textarea>
         <p class="help" id="secret-help"></p>
       </div>
@@ -57,6 +93,12 @@
       <div class="field" id="id-field" hidden>
         <label for="message-id" id="id-label">Message id header</label>
         <input id="message-id" type="text" autocomplete="off" spellcheck="false">
+      </div>
+
+      <div class="field" id="endpoint-field" hidden>
+        <label for="endpoint" id="endpoint-label">Endpoint id</label>
+        <input id="endpoint" type="text" autocomplete="off" spellcheck="false">
+        <p class="help">The sender signs it but does not send it. Copy it from the webhook's settings.</p>
       </div>
 
       <div class="field" id="url-field" hidden>
@@ -80,7 +122,7 @@
         <p class="help" id="body-help"></p>
       </div>
 
-      <details>
+      <details id="computed-part">
         <summary>My code calculated a different signature</summary>
         <div class="field">
           <label for="computed">What your code calculated</label>
@@ -109,33 +151,57 @@
 
       <button type="button" id="go">Find the cause</button>
     </section>
-
-    <p id="status" class="hidden-text" role="status"></p>
-    <section class="result" aria-label="Result" id="result"></section>
   </div>
 
   <section class="compare" aria-label="Compare two copies of a body">
     <h2>Compare two copies of a body</h2>
     <p>No secret needed. Paste the body as the sender shows it and the body your code got. You get every difference, and the known change that explains it when there is one.</p>
     <div class="grid">
-      <label>The sender's copy <textarea id="sent" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
-      <label>Your copy <textarea id="received" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+      <div>
+        <label>The sender's copy <textarea id="sent" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+        <label>or its file <input id="sent-file" type="file"></label>
+      </div>
+      <div>
+        <label>Your copy <textarea id="received" rows="5" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+        <label>or its file <input id="received-file" type="file"></label>
+      </div>
     </div>
-    <p class="help">A text box turns Windows line endings into plain newlines. For exact bytes, use hookwhy compare on the command line.</p>
+    <p class="help">A text box turns Windows line endings into plain newlines. Choose files when exact bytes matter. They are read on this device only.</p>
     <button type="button" id="compare-go">Compare</button>
     <div id="compare-result" class="result" role="status"></div>
   </section>
 
-  <section class="privacy">
-    <h2>For debugging, not for production</h2>
-    <p>To verify webhooks in your running app, use your provider's library or <a href="https://github.com/avzamelek/hookproof" rel="noreferrer">hookproof</a>, a separate project that checks many providers with one API.</p>
+  <div class="reading">
+  <section id="how">
+    <h2>How to find the cause</h2>
+    <p>hookwhy is a free tool for developers who receive webhooks and get "invalid signature". It takes a request whose signature check failed, tries the usual mistakes one by one, and names the one that gives exactly the signature that arrived.</p>
+    <ol>
+      <li>Choose who sent the webhook.</li>
+      <li>Paste the signing secret and the signature header.</li>
+      <li>Add the raw body, as a file or as base64 if you can, so that every byte counts.</li>
+      <li>Press "Find the cause". You see what changed, where the first byte differs, how to fix it, and code for your framework.</li>
+    </ol>
+    <p>To catch a request with its exact bytes, or to send it to your app again, use the <a href="docs/cli.html">command line tool</a>.</p>
   </section>
 
-  <section class="privacy">
-    <h2>What happens to your secret</h2>
+  <section>
+    <h2>Questions people ask</h2>
+    <h3>Why does my webhook signature not match when the secret is right?</h3>
+    <p>Most often the body was parsed as JSON and written out again before the check. The data is the same but the bytes are not, and a signature covers bytes. Check the raw body first, then parse it.</p>
+    <h3>How do I get the raw body?</h3>
+    <p>In Express, use <code>express.raw()</code> on the webhook route, before <code>express.json()</code>. In a Next.js route handler, read <code>request.arrayBuffer()</code> and not <code>request.json()</code>. In Flask, call <code>request.get_data()</code>. Every result here ends with working code for seven frameworks.</p>
+    <h3>Which webhook senders does it check?</h3>
+    <p>Stripe, GitHub, Shopify, Razorpay, Slack, Standard Webhooks (GitLab signing tokens too), Svix, Paddle, Twilio, Square, HubSpot, Zoom, Meta and WhatsApp, LINE, Bitbucket, Linear, Notion and Dropbox with a shared secret. Discord, SendGrid, PayPal and Standard Webhooks with a public key, where you paste the sender's public key. For any other sender that uses a shared secret, choose Generic HMAC and describe what is signed.</p>
+    <h3 id="secret-safety">Is it safe to paste my webhook secret here?</h3>
     <p>It stays in this page's memory and is cleared when you leave. It is not stored and not put in the address. The page's security policy blocks requests from its code, so you can also save this page and use it offline. Still, prefer a test secret when you have one.</p>
+    <h3>Can I use it to verify webhooks in production?</h3>
+    <p>No, it is for debugging. To verify webhooks in your running app, use your provider's library or <a href="https://github.com/avzamelek/hookproof" rel="noreferrer">hookproof</a>, a separate project that checks many providers with one API.</p>
   </section>
+  </div>
 </main>
+<footer class="foot">
+  <p>hookwhy is open source under the MIT licence and not affiliated with any sender named here. <a href="docs/">Docs</a> · <a href="https://github.com/ragnar-lothbrok/hookwhy" rel="noreferrer">Source on GitHub</a></p>
+</footer>
 <script>%SCRIPT%</script>
 </body>
 </html>
