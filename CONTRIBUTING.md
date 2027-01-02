@@ -35,13 +35,15 @@ The test files:
 | --- | --- |
 | `test/vectors.test.mjs` | Published examples from provider docs and the HMAC RFCs. |
 | `test/causes.test.mjs` | Every cause, for every scheme, with signatures made separately with `node:crypto`. |
+| `test/units.test.mjs` | The small parts on their own: bytes, hashes, JSON rewriting, addresses, templates, printed answers, the limits of `listen`. |
+| `test/twilio.test.mjs` | Twilio: the address, the form fields, JSON bodies, shared keys, and the command line for them. |
 | `test/cli.test.mjs` | The command line: exit codes, `listen`, `replay`, the loopback rule. |
 | `test/features.test.mjs` | Which of several secrets signed a request, senders that sign a message id, and the body comparison. |
 | `test/cli-features.test.mjs` | The command line for those: `compare`, `list`, `--other-secret`, `--id`. |
 | `test/snippets.test.mjs` | The printed framework code, run inside each framework. |
 | `test/web.test.mjs` | The built page: its security policy, and that it loads and stores nothing. |
 | `test/readme.test.mjs` | The README: every option is listed, and its examples give the answers it says. |
-| `test/docs.test.mjs` | The reference pages in `docs/`: they match the options, formats, causes and exports in the code. |
+| `test/docs.test.mjs` | The reference pages in `docs/`: they match the options, formats, causes and exports in the code. Also that the diagrams match the script that draws them. |
 
 The three Python framework tests are skipped when the packages are missing. To run them:
 
@@ -77,6 +79,10 @@ There is no linter. `tsc` runs in strict mode and must pass.
 2. Add its secret to `test/helpers.mjs` and its header layout to `headersFor` there. The cause tests then run for it. Add its variable name to `ENV` in `src/core/snippets.ts` and in `test/snippets.test.mjs`, so the printed code is run for it too.
 3. If the provider publishes an example with a secret, body and signature, add it to `test/vectors.test.mjs`.
 4. Add it to the tables in `README.md` and `docs/index.html`.
+
+### Changing a diagram
+
+The files in `docs/diagrams/` are written by `scripts/draw-diagrams.mjs`, the `.drawio` file and the `.svg` picture from one definition. Change the definition and run `node scripts/draw-diagrams.mjs`. A test fails when a file was edited by hand. To try out a layout, open the `.drawio` file at app.diagrams.net and carry the numbers over.
 
 ### Adding a cause
 

@@ -117,8 +117,11 @@ test("verify: the message id comes from the header or from --id, and fix prints 
   assert.match(given.out, /Standard Webhooks: MATCH/);
   assert.match(given.out, new RegExp(`${MESSAGE_ID}\\.${t}\\.`));
 
-  const paddle = await run(["verify", "--body-file", "body", "--secret-env", "S", ...line(headersFor("paddle", BODY, { t }))], { env: { S: SECRETS.paddle } });
-  assert.equal(paddle.code, 0, paddle.out);
+  // Paddle allows 5 seconds, and a busy computer can take longer than that to start the command.
+  const paddle = (now) => run(["verify", "--body-file", "body", "--secret-env", "S", "--now", String(now), ...line(headersFor("paddle", BODY, { t }))], { env: { S: SECRETS.paddle } });
+  const inTime = await paddle(t + 5);
+  assert.equal(inTime.code, 0, inTime.out);
+  assert.equal((await paddle(t + 6)).code, 1);
   for (const scheme of ["standardwebhooks", "svix", "paddle"]) {
     const fix = await run(["fix", "--scheme", scheme, "--framework", "express"]);
     assert.equal(fix.code, 0);

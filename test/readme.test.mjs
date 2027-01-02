@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -69,6 +70,29 @@ test("the two-secret and compare examples print what the README shows", async ()
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("the Twilio example prints what the README shows", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hookwhy-readme-"));
+  const title = "### Check a sender that signs the address, such as Twilio";
+  try {
+    const r = spawnSync("bash", ["-c", `hookwhy() { "${process.execPath}" "${MAIN}" "$@"; }\n${block(title, "bash")}`], { cwd: dir, encoding: "utf8" });
+    assert.equal(r.status, 1, r.stderr);
+    const shown = [...section(title).matchAll(/```(\w*)\n([\s\S]*?)```/g)].find((m) => m[1] === "")[2].split("\n").filter((line) => line.trim());
+    assert.equal(shown.length, 3);
+    for (const line of shown) assert.ok(r.stdout.includes(line), line);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("links inside the README lead to a heading, and linked files exist", () => {
+  const slug = (h) => h.toLowerCase().replace(/[`,.:()]/g, "").trim().replace(/ /g, "-");
+  const prose = readme.replace(/```[\s\S]*?```/g, "");
+  const headings = new Set([...prose.matchAll(/^##+ (.+)$/gm)].map((m) => slug(m[1])));
+  const links = [...prose.matchAll(/\]\(([^)\s]+)\)/g)].map((m) => m[1]).filter((l) => !l.startsWith("http"));
+  assert.ok(links.length > 20);
+  for (const link of links) assert.ok(link.startsWith("#") ? headings.has(link.slice(1)) : existsSync(new URL(`../${link}`, import.meta.url)), link);
 });
 
 test("the README names every scheme, and the decisions it made for the owner", async () => {

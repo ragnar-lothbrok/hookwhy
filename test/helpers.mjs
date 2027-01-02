@@ -37,6 +37,16 @@ export function message(scheme, body, t = NOW) {
 
 export const wrap = (scheme, digest) => ({ github: "sha256=", slack: "v0=" })[scheme] ? { github: "sha256=", slack: "v0=" }[scheme] + digest : digest;
 
+/** Twilio signs the address and the form fields, not the body, so it is not in the lists above. */
+export const TWILIO = { secret: "example-twilio-token", url: "https://example.com/sms?a=1" };
+
+/** Twilio's signature, worked out with node:crypto. `form` is a form body, or "" when only the address is signed. */
+export function twilioSignature(url, form, { key = TWILIO.secret, algorithm = "sha1" } = {}) {
+  const pairs = form.split("&").filter(Boolean).map((p) => p.split("=").map((x) => decodeURIComponent(x.replace(/\+/g, " "))));
+  const unique = [...new Map(pairs.map((p) => [JSON.stringify(p), p])).values()].sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : 1));
+  return createHmac(algorithm, key).update(url + unique.map(([k, v]) => k + v).join("")).digest("base64");
+}
+
 /** The headers a provider would send for this body. */
 export function headersFor(scheme, body, { key = SECRETS[scheme], t = NOW } = {}) {
   const digest = mac({ key: keyOf(scheme, key), message: message(scheme, body, t), encoding: scheme === "shopify" || WITH_ID.includes(scheme) ? "base64" : "hex" });

@@ -18,7 +18,7 @@ const MAIN = new URL("../dist/cli/main.js", import.meta.url).pathname;
 test("the pages load nothing from outside and their links work", () => {
   assert.deepEqual(pages.sort(), ["cli.html", "formats.html", "index.html", "library.html"]);
   for (const [name, page] of Object.entries(html)) {
-    assert.doesNotMatch(page, /<script|<iframe|<img|<form|\son\w+=|style=|@import|url\(/i, name);
+    assert.doesNotMatch(page, /<script|<iframe|<img|<form|\son\w+=|style=|@import|\burl\(/i, name);
     assert.match(page, /Content-Security-Policy" content="default-src 'none'; style-src 'self';/, name);
     assert.deepEqual([...page.matchAll(/<link[^>]+href="([^"]+)"/g)].map((m) => m[1]), ["style.css"], name);
     for (const [, href] of page.matchAll(/<a href="([^"]+)"/g)) {
@@ -90,7 +90,7 @@ test("the formats page matches a real capture, a real report and the list of cau
 
   const advice = await readFile(new URL("../src/core/advice.ts", import.meta.url), "utf8");
   const ids = [...advice.matchAll(/case "([a-z-]+)":/g)].map((m) => m[1]);
-  assert.equal(ids.length, 19);
+  assert.equal(ids.length, 20);
   const section = html["formats.html"].split('id="causes"')[1];
   assert.deepEqual([...section.matchAll(/<td><code>([a-z-]+)<\/code>/g)].map((m) => m[1]).sort(), ids.sort());
 });
@@ -195,4 +195,28 @@ test("the module page's compare example works", () => {
   const script = example.replace(/^result\.([\w.[\]]+);.*$/gm, "console.log(result.$1);");
   const cwd = new URL("..", import.meta.url).pathname;
   assert.equal(execFileSync(process.execPath, ["--input-type=module", "-e", script], { cwd, encoding: "utf8" }), `${promised.join("\n")}\n`);
+});
+
+test("the diagrams are the ones the script draws, and the README shows them", async () => {
+  const { files } = await import("../scripts/draw-diagrams.mjs");
+  const folder = new URL("diagrams/", dir);
+  assert.deepEqual((await readdir(folder)).sort(), Object.keys(files).sort());
+  const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+  for (const [name, drawn] of Object.entries(files)) {
+    assert.equal(await readFile(new URL(name, folder), "utf8"), drawn, `${name}: run node scripts/draw-diagrams.mjs`);
+    assert.ok(readme.includes(`(docs/diagrams/${name})`), name);
+  }
+});
+
+test("the data model in the README has the fields the code has", async () => {
+  const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+  const model = readme.split("```mermaid\nclassDiagram")[1].split("```")[0];
+  const sources = (await Promise.all(["core/explain", "core/schemes", "core/compare", "cli/capture"].map((f) => readFile(new URL(`../src/${f}.ts`, import.meta.url), "utf8")))).join("\n");
+  const classes = [...model.matchAll(/class (\w+) \{\n([\s\S]*?)\n {2}\}/g)];
+  assert.equal(classes.length, 9);
+  for (const [, name, fields] of classes) {
+    const body = new RegExp(`export interface ${name} \\{\\n([\\s\\S]*?)\\n\\}`).exec(sources)[1];
+    const real = [...body.matchAll(/^ {2}(\w+)\??:/gm)].map((m) => m[1]);
+    assert.deepEqual(fields.split("\n").map((l) => l.trim().split(" ")[0]).sort(), real.sort(), name);
+  }
 });

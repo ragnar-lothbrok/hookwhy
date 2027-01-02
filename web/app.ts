@@ -1,6 +1,7 @@
 import { type Bytes, fromBase64, utf8, visible } from "../src/core/bytes.js";
 import { compare } from "../src/core/compare.js";
 import { type Explanation, explain, type Report, type VerifyInput } from "../src/core/explain.js";
+import { guessUrl } from "../src/core/address.js";
 import { detectScheme, SCHEMES, type SchemeId } from "../src/core/schemes.js";
 import { sign } from "../src/core/sign.js";
 import { type Framework, FRAMEWORKS, snippet } from "../src/core/snippets.js";
@@ -11,6 +12,7 @@ const secret = $<HTMLTextAreaElement>("secret");
 const signature = $<HTMLTextAreaElement>("signature");
 const timestamp = $("timestamp");
 const messageId = $("message-id");
+const address = $("url");
 const otherSecret = $<HTMLTextAreaElement>("other-secret");
 const capture = $("capture");
 const sent = $<HTMLTextAreaElement>("sent");
@@ -53,6 +55,7 @@ function update(): void {
   $<HTMLElement>("timestamp-field").hidden = !timed;
   $<HTMLElement>("timestamp-label").textContent = generic ? "Timestamp" : `${title(scheme.timestampHeader ?? "timestamp")} header`;
   $<HTMLElement>("id-field").hidden = generic ? !$("template").value.includes("{id}") : scheme.idHeader === undefined;
+  $<HTMLElement>("url-field").hidden = !(generic ? $("template").value : scheme.template).includes("{url}");
   $<HTMLElement>("id-label").textContent = generic ? "Message id" : `${title(scheme.idHeader ?? "id")} header`;
   $<HTMLElement>("signature-label").textContent = generic ? "Signature" : `${title(scheme.signatureHeader)} header`;
   $<HTMLElement>("secret-help").textContent = `Use ${scheme.secretName}.`;
@@ -95,6 +98,7 @@ async function run(): Promise<void> {
       signature: signature.value,
       timestamp: $<HTMLElement>("timestamp-field").hidden ? undefined : timestamp.value,
       id: $<HTMLElement>("id-field").hidden ? undefined : messageId.value,
+      url: $<HTMLElement>("url-field").hidden ? undefined : address.value,
       otherSecrets: otherSecret.value ? [otherSecret.value] : [],
       computed: computed.value,
       generic: {
@@ -243,7 +247,7 @@ async function loadCaptureFile(): Promise<void> {
   if (!picked) return;
   try {
     if (picked.size > 40 * 1024 * 1024) throw new Error("too large");
-    const value = JSON.parse(await picked.text()) as { version?: unknown; headers?: unknown; bodyBase64?: unknown };
+    const value = JSON.parse(await picked.text()) as { version?: unknown; headers?: unknown; bodyBase64?: unknown; path?: unknown };
     const pairs = Array.isArray(value.headers) ? value.headers : undefined;
     const ok = value.version === 1 && typeof value.bodyBase64 === "string" && pairs?.every((p) => Array.isArray(p) && typeof p[0] === "string" && typeof p[1] === "string");
     if (!ok || fromBase64(value.bodyBase64 as string) === undefined) throw new Error("not a capture");
@@ -257,8 +261,10 @@ async function loadCaptureFile(): Promise<void> {
     signature.value = (id && [scheme.signatureHeader, ...scheme.otherHeaders.map((h) => h.name)].map((n) => headers[n]).find((v) => v !== undefined)) || "";
     timestamp.value = (id && scheme.timestampHeader && headers[scheme.timestampHeader]) || "";
     messageId.value = (id && scheme.idHeader && headers[scheme.idHeader]) || "";
+    const signsUrl = id !== undefined && scheme.template.includes("{url}");
+    address.value = (signsUrl && guessUrl(headers, typeof value.path === "string" ? value.path : "/")) || "";
     help.textContent = id
-      ? `Loaded a ${scheme.name} request. Type the secret, then press "Find the cause".`
+      ? `Loaded a ${scheme.name} request. ${signsUrl ? "The address was worked out from the headers, so check it against the one set at the sender. " : ""}Type the secret, then press "Find the cause".`
       : "Loaded the body. The headers do not show who sent it, so choose the sender and paste the signature yourself.";
   } catch {
     help.textContent = "This file is not a request saved by hookwhy listen.";
@@ -316,6 +322,7 @@ addEventListener("pagehide", () => {
   for (const field of [secret, signature, body, computed, otherSecret, sent, received]) field.value = "";
   timestamp.value = "";
   messageId.value = "";
+  address.value = "";
   file.value = "";
   capture.value = "";
   result.replaceChildren();

@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { execFile, execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
 import { promisify } from "node:util";
 import { FRAMEWORKS, resolveScheme, snippet } from "../dist/core/index.js";
-import { headersFor, SCHEMES, SECRETS, TIMED, WITH_ID } from "./helpers.mjs";
+import { headersFor, SCHEMES as BODY_SCHEMES, SECRETS, TIMED, TWILIO, twilioSignature, WITH_ID } from "./helpers.mjs";
+
+const SCHEMES = [...BODY_SCHEMES, "twilio"];
 
 // Runs the printed code as it is, inside the real frameworks.
 const dir = new URL("../node_modules/.cache/hookwhy-test/", import.meta.url);
@@ -13,13 +16,42 @@ await rm(dir, { recursive: true, force: true });
 await mkdir(dir, { recursive: true });
 after(() => rm(dir, { recursive: true, force: true }));
 
-const ENV = { stripe: "STRIPE_WEBHOOK_SECRET", github: "GITHUB_WEBHOOK_SECRET", shopify: "SHOPIFY_CLIENT_SECRET", razorpay: "RAZORPAY_WEBHOOK_SECRET", slack: "SLACK_SIGNING_SECRET", standardwebhooks: "STANDARD_WEBHOOKS_SECRET", svix: "SVIX_WEBHOOK_SECRET", paddle: "PADDLE_WEBHOOK_SECRET", generic: "WEBHOOK_SECRET" };
+const ENV = { stripe: "STRIPE_WEBHOOK_SECRET", github: "GITHUB_WEBHOOK_SECRET", shopify: "SHOPIFY_CLIENT_SECRET", razorpay: "RAZORPAY_WEBHOOK_SECRET", slack: "SLACK_SIGNING_SECRET", standardwebhooks: "STANDARD_WEBHOOKS_SECRET", svix: "SVIX_WEBHOOK_SECRET", paddle: "PADDLE_WEBHOOK_SECRET", generic: "WEBHOOK_SECRET", twilio: "TWILIO_AUTH_TOKEN" };
 const BODY = '{ "name": "Zoë",\r\n "n": 1.0 }\n';
 assert.deepEqual(Object.keys(ENV), SCHEMES);
-for (const [scheme, name] of Object.entries(ENV)) process.env[name] = SECRETS[scheme];
+for (const [scheme, name] of Object.entries(ENV)) process.env[name] = SECRETS[scheme] ?? TWILIO.secret;
+process.env.PUBLIC_ORIGIN = "https://example.com";
+
+/** Twilio signs the address and the form fields, so its requests are built on their own. */
+function twilioRequests() {
+  const path = "/webhook?a=1&b=two%20words";
+  const url = `https://example.com${path}`;
+  const form = "To=%2B15550100&Body=caf%C3%A9+au+lait&From=%2B15550199&Empty=&Tag=b&Tag=a&Tag=b";
+  const json = '{ "name": "Zoë" }';
+  const hash = createHash("sha256").update(json).digest("hex");
+  const jsonPath = `/webhook?a=1&bodySHA256=${hash}`;
+  const one = (name, status, { signature, body = form, type = "application/x-www-form-urlencoded", at = path }) => ({
+    name, status, body, path: at, headers: { "Content-Type": type, ...(signature ? { "X-Twilio-Signature": signature } : {}) },
+  });
+  const good = twilioSignature(url, form);
+  const jsonGood = twilioSignature(`https://example.com${jsonPath}`, "");
+  const asJson = { type: "application/json", at: jsonPath, signature: jsonGood };
+  return [
+    one("good form", 200, { signature: good }),
+    one("no query string", 200, { signature: twilioSignature("https://example.com/webhook", form), at: "/webhook" }),
+    one("changed field", 401, { signature: good, body: form.replace("lait", "the") }),
+    one("empty field dropped", 401, { signature: good, body: form.replace("&Empty=", "") }),
+    one("other query string", 401, { signature: good, at: "/webhook?a=2&b=two%20words" }),
+    one("wrong secret", 401, { signature: twilioSignature(url, form, { key: "other" }) }),
+    one("no signature", 401, {}),
+    one("good JSON", 200, { ...asJson, body: json }),
+    one("changed JSON", 401, { ...asJson, body: json.replace("Zoë", "Eve") }),
+  ];
+}
 
 // Signed with the time of the call. Paddle allows only 5 seconds, so ask for the list just before sending.
 function requests(scheme, now = Math.floor(Date.now() / 1000)) {
+  if (scheme === "twilio") return twilioRequests();
   const good = headersFor(scheme, BODY, { t: now });
   const list = [
     ["good", good, BODY, 200],
@@ -44,7 +76,7 @@ function requests(scheme, now = Math.floor(Date.now() / 1000)) {
     list.push(["two entries, second is right", { ...good, [signatureHeader]: `v1,${"A".repeat(43)}= ${good[signatureHeader]}` }, BODY, 200]);
     list.push(["only an entry of another kind", { ...good, [signatureHeader]: good[signatureHeader].replace("v1,", "v2a,") }, BODY, 401]);
   }
-  return list.map(([name, headers, body, status]) => ({ name, headers: { "Content-Type": "application/json", ...headers }, body, status }));
+  return list.map(([name, headers, body, status]) => ({ name, headers: { "Content-Type": "application/json", ...headers }, body, status, path: "/webhook" }));
 }
 
 async function load(framework, scheme) {
@@ -58,20 +90,21 @@ const senders = {
   async express({ app }) {
     const server = app.listen(0, "127.0.0.1");
     await new Promise((r) => server.once("listening", r));
-    const url = `http://127.0.0.1:${server.address().port}/webhook`;
-    return { send: async (q) => (await fetch(url, { method: "POST", headers: q.headers, body: q.body })).status, close: () => server.close() };
+    const url = `http://127.0.0.1:${server.address().port}`;
+    return { send: async (q) => (await fetch(url + q.path, { method: "POST", headers: q.headers, body: q.body })).status, close: () => server.close() };
   },
   async fastify({ app }) {
-    return { send: async (q) => (await app.inject({ method: "POST", url: "/webhook", headers: q.headers, payload: q.body })).statusCode, close: () => app.close() };
+    return { send: async (q) => (await app.inject({ method: "POST", url: q.path, headers: q.headers, payload: q.body })).statusCode, close: () => app.close() };
   },
   async next({ POST }) {
-    return { send: async (q) => (await POST(new Request("http://localhost/webhook", { method: "POST", headers: q.headers, body: q.body }))).status, close() {} };
+    return { send: async (q) => (await POST(new Request(`http://localhost${q.path}`, { method: "POST", headers: q.headers, body: q.body }))).status, close() {} };
   },
   async lambda({ handler }) {
     return {
       async send(q) {
-        const plain = await handler({ headers: q.headers, body: q.body, isBase64Encoded: false });
-        const encoded = await handler({ headers: q.headers, body: Buffer.from(q.body).toString("base64"), isBase64Encoded: true });
+        const [rawPath, rawQueryString = ""] = q.path.split("?");
+        const plain = await handler({ rawPath, rawQueryString, headers: q.headers, body: q.body, isBase64Encoded: false });
+        const encoded = await handler({ rawPath, rawQueryString, headers: q.headers, body: Buffer.from(q.body).toString("base64"), isBase64Encoded: true });
         assert.equal(plain.statusCode, encoded.statusCode);
         return plain.statusCode;
       },
@@ -96,11 +129,11 @@ const python = process.env.PYTHON ?? (existsSync(venv) ? venv : "python3");
 const DRIVERS = {
   flask: `client = app.test_client()
 def send(q):
-    return client.post("/webhook", data=q["body"].encode(), headers=q["headers"]).status_code`,
+    return client.post(q["path"], data=q["body"].encode(), headers=q["headers"]).status_code`,
   fastapi: `from fastapi.testclient import TestClient
 client = TestClient(app)
 def send(q):
-    return client.post("/webhook", content=q["body"].encode(), headers=q["headers"]).status_code`,
+    return client.post(q["path"], content=q["body"].encode(), headers=q["headers"]).status_code`,
   django: `import django
 from django.conf import settings
 settings.configure(ALLOWED_HOSTS=["*"])
@@ -109,7 +142,7 @@ from django.test import RequestFactory
 def send(q):
     headers = dict(q["headers"])
     kind = headers.pop("Content-Type")
-    return webhook(RequestFactory().post("/webhook", data=q["body"].encode(), content_type=kind, headers=headers)).status_code`,
+    return webhook(RequestFactory().post(q["path"], data=q["body"].encode(), content_type=kind, headers=headers)).status_code`,
 };
 
 for (const framework of Object.keys(DRIVERS)) {

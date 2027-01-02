@@ -5,7 +5,7 @@
 <meta http-equiv="Content-Security-Policy" content="%CSP%">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="description" content="Find out why a webhook signature does not match. Stripe, GitHub, Shopify, Razorpay, Slack, Standard Webhooks, Svix, Paddle and generic HMAC. Runs in your browser and sends nothing.">
+<meta name="description" content="Find out why a webhook signature does not match. Stripe, GitHub, Shopify, Razorpay, Slack, Standard Webhooks, Svix, Paddle, Twilio and generic HMAC. Runs in your browser and sends nothing.">
 <title>hookwhy: why does this webhook signature not match?</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23123c4a'/%3E%3Cpath d='M8 11h16M8 21h16M20 6 12 26' stroke='%23ffd166' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
 <style>%STYLE%</style>
@@ -57,6 +57,12 @@
       <div class="field" id="id-field" hidden>
         <label for="message-id" id="id-label">Message id header</label>
         <input id="message-id" type="text" autocomplete="off" spellcheck="false">
+      </div>
+
+      <div class="field" id="url-field" hidden>
+        <label for="url">Full address the sender called</label>
+        <input id="url" type="text" inputmode="url" placeholder="https://example.com/webhook?a=1" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <p class="help">Exactly as it is set at the sender, with the query string. It is part of what is signed. The page does not open it.</p>
       </div>
 
       <div class="field" id="timestamp-field" hidden>

@@ -1,3 +1,4 @@
+import { addressVariants, formFields, joinFields } from "./address.js";
 import {
   type Bytes, concat, decodeUtf8, equal, fromBase64, fromHex, latin1ToString, stringToLatin1, toBase64, utf8,
 } from "./bytes.js";
@@ -9,7 +10,7 @@ export type CauseId =
   | "json-reserialised" | "newline" | "charset" | "body-encoding" | "body-lost" | "form-reencoded"
   | "secret-whitespace" | "secret-prefix" | "secret-quotes" | "secret-decoding" | "secret-missing" | "secret-other"
   | "signature-encoding" | "signature-part" | "signature-case" | "algorithm"
-  | "timestamp-value" | "message-format" | "timestamp-expired";
+  | "timestamp-value" | "message-format" | "address" | "timestamp-expired";
 
 /** One change that was applied, in words that follow "after:" or "with:". */
 export interface Change {
@@ -106,6 +107,26 @@ export function bodyVariants(body: Bytes, direction: Direction): Variant<Bytes>[
       for (const [label, value] of newlineEdits(base.value)) out.add(value, base.changes[0]!, { id: "newline", label });
     }
   }
+  return out.list;
+}
+
+/** What can follow the address when a sender signs the form fields and not the body bytes. */
+export function paramVariants(body: Bytes, direction: Direction, json: boolean): Variant<Bytes>[] {
+  const out = new ByteVariants();
+  const fields = json ? [] : formFields(body);
+  const plain = (list: [string, string][]) => utf8(list.map(([name, value]) => name + value).join(""));
+  const one = (id: CauseId, label: string, value: Bytes) => out.add(value, { id, label });
+  out.add(utf8(joinFields(fields)));
+  if (!json) {
+    one("message-format", "the form fields in the order they arrived, not sorted by name", plain(fields));
+    one("message-format", "the form fields sorted without regard to upper and lower case", plain([...fields].sort(([a], [b]) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0))));
+    one("message-format", "repeated form fields kept", plain([...fields].sort(([a, x], [b, y]) => (a < b ? -1 : a > b ? 1 : x < y ? -1 : x > y ? 1 : 0))));
+    one("message-format", "only the address signed, without the form fields", new Uint8Array());
+    one("form-reencoded", "form fields with an empty value left out", utf8(joinFields(fields.filter(([, value]) => value !== ""))));
+    one("form-reencoded", "spaces at the edges of form values removed", utf8(joinFields(fields.map(([name, value]): [string, string] => [name, value.trim()]))));
+  }
+  one("message-format", json ? "the body added after the address" : "the raw body added after the address, not the form fields", body);
+  if (!json) for (const v of bodyVariants(body, direction)) if (v.changes.length) out.add(utf8(joinFields(formFields(v.value))), ...v.changes);
   return out.list;
 }
 
@@ -262,23 +283,38 @@ export function secretVariants(secret: string, direction: Direction, scheme?: Sc
 
 const padded = (text: string) => text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (text.length % 4)) % 4);
 
+export interface Values {
+  timestamp?: string;
+  id?: string;
+  url?: string;
+}
+
 /**
- * The text before and after the body. Undefined when the template needs an id or
- * timestamp that is not known. The template is split first, so text inside the
- * id or timestamp is never read as a placeholder.
+ * The text before and after the body. Undefined when the template needs a value
+ * that is not known. The template is split first, so text inside a value is
+ * never read as a placeholder.
  */
-export function fillTemplate(template: string, timestamp: string | undefined, id: string | undefined): [string, string] | undefined {
+export function fillTemplate(template: string, values: Values): [string, string] | undefined {
   const sides: string[] = [];
-  for (const side of template.split("{body}")) {
+  for (const side of template.split(/\{body\}|\{params\}/)) {
     let out = "";
-    for (const piece of side.split(/(\{timestamp\}|\{id\})/)) {
-      const value = piece === "{id}" ? id : piece === "{timestamp}" ? timestamp : piece;
-      if ((piece === "{id}" || piece === "{timestamp}") && !value) return undefined;
+    for (const piece of side.split(/(\{timestamp\}|\{id\}|\{url\})/)) {
+      const name = /^\{(timestamp|id|url)\}$/.exec(piece)?.[1] as keyof Values | undefined;
+      const value = name ? values[name] : piece;
+      if (name && !value) return undefined;
       out += value;
     }
     sides.push(out);
   }
   return [sides[0] ?? "", sides[1] ?? ""];
+}
+
+export interface Address {
+  url: string;
+  /** Host names found in the request headers. */
+  hosts: { name: string; value: string }[];
+  /** The address with the hash of the body added, when the one given lacks it. */
+  hashed?: string;
 }
 
 export interface Message {
@@ -293,12 +329,13 @@ export function messageVariants(
   body: Bytes,
   suppliedTimestamp?: string,
   id?: string,
+  address?: Address,
 ): { standard: Message[]; window: Message[] } {
   const standard: Message[] = [];
   const seen = new Set<string>();
-  const fill = (template: string, t: string | undefined) => fillTemplate(template, t, id);
-  const add = (template: string, t: string | undefined, changes: Change[]) => {
-    const filled = fill(template, t);
+  const fill = (template: string, t: string | undefined, url = address?.url) => fillTemplate(template, { timestamp: t, id, url });
+  const add = (template: string, t: string | undefined, changes: Change[], url?: string) => {
+    const filled = fill(template, t, url);
     const key = filled?.join("{body}");
     if (!filled || seen.has(key!)) return;
     seen.add(key!);
@@ -308,6 +345,13 @@ export function messageVariants(
   add(scheme.template, timestamp, []);
   const timed = scheme.template.includes("{timestamp}");
   const change = (id: CauseId, label: string): Change[] => [{ id, label }];
+
+  if (address && scheme.template.includes("{url}"))
+    for (const url of address.hashed ? [address.hashed, address.url] : [address.url]) {
+      const hashed = url === address.hashed ? "the bodySHA256 part added to the query string" : "";
+      if (hashed) add(scheme.template, timestamp, change("address", `${hashed}: ${url}`), url);
+      for (const v of addressVariants(url, address.hosts)) add(scheme.template, timestamp, change("address", `${hashed ? `${hashed}, ` : ""}${v.label}: ${v.url}`), v.url);
+    }
 
   const window: Message[] = [];
   if (timed) {
@@ -340,7 +384,7 @@ export function messageVariants(
     }
   }
 
-  add("{body}", timestamp, change("message-format", "only the body signed, without the timestamp"));
+  add("{body}", timestamp, change("message-format", scheme.template.includes("{params}") ? "only the form fields signed, without the address" : scheme.template.includes("{url}") ? "only the body signed, without the address" : "only the body signed, without the timestamp"));
   if (scheme.template.includes("{id}")) add("{timestamp}.{body}", timestamp, change("message-format", "the message id left out, so the message is {timestamp}.{body}"));
   const others = ["{timestamp}.{body}", "{timestamp}{body}", "{timestamp}:{body}", "v0:{timestamp}:{body}", "{body}{timestamp}", "{body}.{timestamp}", "{id}.{timestamp}.{body}", "{id}{timestamp}{body}", "{timestamp}.{id}.{body}"];
   for (const template of others) add(template, timestamp, change("message-format", `the message built as ${template}`));

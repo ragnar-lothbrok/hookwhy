@@ -24,44 +24,46 @@ First difference from the body you gave, at byte 1:
 
 If nothing reproduces the signature, it says so and lists what is left to check, such as a wrong secret. It never names a cause it has not reproduced.
 
+## How to use it
+
+The quickest way is the [web page](https://ragnar-lothbrok.github.io/hookwhy/): choose the sender, paste the secret, the signature header and the raw body, and press "Find the cause". For the command line, follow [Run it locally](#run-it-locally) once, then pick what you need:
+
+| You have | Run | More |
+| --- | --- | --- |
+| A request whose signature fails | `hookwhy verify --body-file body.json --secret-env MY_SECRET -H "Header: value"` | [Options of verify](#verify) |
+| The right secret, but your code still rejects it | the same, with `--computed "$WHAT_MY_CODE_GOT"` | [Your own code](#the-secret-is-right-but-my-code-still-rejects-it) |
+| No copy of the exact request yet | `hookwhy listen`, then `hookwhy verify --capture latest --secret-env MY_SECRET` | [Catch a request](#catch-a-real-request-and-send-it-again) |
+| A Twilio request | `hookwhy verify --body-file form.txt --url https://example.com/sms --secret-env TWILIO_AUTH_TOKEN -H "X-Twilio-Signature: ..."` | [Senders that sign the address](#check-a-sender-that-signs-the-address-such-as-twilio) |
+| An old and a new secret | add `--other-secret-env OLD_SECRET` | [Two secrets](#the-secret-was-changed-and-i-have-both) |
+| The body as sent and as received | `hookwhy compare --sent-file sent.txt --received-file received.txt` | [Compare](#see-how-two-copies-of-a-body-differ) |
+| A handler still to write | `hookwhy fix --scheme stripe --framework express` | [Code that works](#get-code-that-works) |
+| A sender that is not in the list | `--scheme generic` with a template | [Other senders](#check-a-sender-that-is-not-listed) |
+
+**How to read the answer.** The first line says match or no match. Each `*` line is a cause, with the change that was made to reproduce the signature, what it means and how to fix it. `Signed bytes` is exactly what the sender signed. If there is no cause, `What is left` lists what to check by hand.
+
+**If it finds nothing:** check first that the body is the raw one, saved by `hookwhy listen` or taken from the sender's log, and not copied from a pretty-printed view. Then check that the secret belongs to this endpoint and to this mode (test or live).
+
+## Contents
+
+- [Architecture and design](#architecture-and-design)
+- [Run it locally](#run-it-locally)
+- [What it does](#what-it-does)
+- [More ways to use it](#more-ways-to-use-it)
+- [Options](#options) and [exit codes](#exit-codes)
+- [Use it from code](#use-it-from-code)
+- [Supported schemes](#supported-schemes), [causes it can find](#causes-it-can-find) and [limits](#limits)
+- [Privacy](#privacy)
+- [Development](#development)
+
 ## Architecture and design
 
 hookwhy has no server and no database. One core module does the work, and it runs in two places: inside the web page in your browser, and inside the command line tool on your computer.
 
 ### Architecture
 
-```mermaid
-flowchart LR
-  subgraph browser["Your browser"]
-    page["Web page: one HTML file"]
-    pagecore["Core, bundled into the page"]
-    page --> pagecore
-  end
+![The parts of hookwhy and what talks to what](docs/diagrams/architecture.svg)
 
-  subgraph computer["Your computer"]
-    cli["Command line tool"]
-    core["Core module"]
-    listener["listen: local server on 127.0.0.1"]
-    captures[("Capture files in .hookwhy")]
-    app["Your local app"]
-    cli --> core
-    cli --> listener
-    listener -->|"writes one file per request"| captures
-    cli -->|"verify, compare, list and replay read"| captures
-    cli -->|"replay sends a saved request"| app
-  end
-
-  subgraph outside["Outside the project"]
-    provider["Webhook sender, through your own tunnel"]
-    actions["GitHub Actions"]
-    pages["GitHub Pages"]
-  end
-
-  provider -->|"POST"| listener
-  actions -->|"tests, then publishes site"| pages
-  pages -->|"serves the page and docs once"| page
-  captures -.->|"a file you pick by hand"| page
-```
+Editable in draw.io: [architecture.drawio](docs/diagrams/architecture.drawio).
 
 Nothing leaves the browser. The page's security policy has `default-src 'none'` and `connect-src 'none'`, so its code cannot make a request, and the page keeps nothing in storage. The only arrow into the page after it loads is a file you choose yourself.
 
@@ -73,6 +75,7 @@ Nothing leaves the browser. The page's security policy has `default-src 'none'` 
 | Capture files | One JSON file per saved request, readable by your user only. | `src/cli/capture.ts` |
 | Replay | Sends a saved request again. Refuses an address that is not on this computer unless `--allow-remote` is given. | `src/cli/replay.ts` |
 | Web page | A form around the core. Built into one file with its script and style inside. | `web/`, built by `scripts/build-web.mjs` into `site/index.html` |
+| Diagrams | Each one as a draw.io file and as the picture shown here, both written by one script. | `docs/diagrams/`, written by `scripts/draw-diagrams.mjs` |
 | Reference pages | Plain HTML and CSS with no script. Copied next to the page by the build. | `docs/` |
 | Local page server | Serves `site/` on 127.0.0.1 for `npm run serve`. | `scripts/serve-site.mjs` |
 | GitHub Actions and Pages | Run the tests on each push, then publish `site/`. Outside the project. | `.github/workflows/ci.yml` |
@@ -81,6 +84,10 @@ Nothing leaves the browser. The page's security policy has `default-src 'none'` 
 ### Main flows
 
 Checking a signature, from the command line or the page:
+
+![How one check works, from the inputs to one of four answers](docs/diagrams/how-a-check-works.svg)
+
+Editable in draw.io: [how-a-check-works.drawio](docs/diagrams/how-a-check-works.drawio). The same flow, call by call:
 
 ```mermaid
 sequenceDiagram
@@ -98,7 +105,7 @@ sequenceDiagram
     Core-->>UI: status valid, or outside-tolerance when the timestamp is too old
   else no match
     loop one change, then two changes together
-      Core->>Core: change the body, the secret or the message
+      Core->>Core: change the body, the secret, the address or the message
       Core->>Crypto: HMAC of the changed input
       Crypto-->>Core: digest
     end
@@ -152,6 +159,7 @@ classDiagram
     signature : string
     timestamp : string
     id : string
+    url : string
     computed : string
     now : number
     toleranceSeconds : number
@@ -359,7 +367,7 @@ npm unlink -g hookwhy
 
 ## What it does
 
-- **Names the cause.** It covers changes to the body, the secret, the way the signature is written and the timestamp. The full list is under [Causes it can find](#causes-it-can-find).
+- **Names the cause.** It covers changes to the body, the secret, the address, the way the signature is written and the timestamp. The full list is under [Causes it can find](#causes-it-can-find).
 - **Shows the signed bytes.** You see the exact bytes that reproduce the signature, with invisible characters spelled out, and the first byte where your body differs.
 - **Checks your own code.** Give it the signature your code calculated and it looks for the mistake in that calculation.
 - **Prints working code** for Express, Fastify, Next.js, AWS Lambda, Flask, Django and FastAPI.
@@ -457,6 +465,34 @@ hookwhy fix --scheme stripe --framework express
 
 Frameworks: Express, Fastify, Next.js route handlers, AWS Lambda (Node), Flask, Django, FastAPI.
 
+### Check a sender that signs the address, such as Twilio
+
+Twilio signs the full address it called and the form fields, not the bytes of the body. Give the address with `--url`, exactly as it is set in Twilio, with its query string:
+
+```bash
+printf '%s' 'To=%2B15550100&From=%2B15550199&Body=Hello' > form.txt
+
+hookwhy verify --body-file form.txt --secret example-twilio-token \
+  --url "http://example.com/sms?a=1" \
+  -H "X-Twilio-Signature: Pv9da7So7y2KWeHgy1DNNLWvlVA="
+```
+
+```
+Twilio: NO MATCH as given. Found what reproduces the signature:
+
+* The address is not the one that was signed
+  Reproduced with: https instead of http: https://example.com/sms?a=1
+```
+
+That is the usual fault behind a proxy or a tunnel: your app sees http, another host or another port. hookwhy tries http and https, the host names in the request headers, the port, a slash at the end, the query string, and the usual ways of joining the form fields wrongly.
+
+- **JSON requests:** Twilio puts a hash of the body in the address, as `bodySHA256`. hookwhy checks the signature and that hash, so a body that was parsed and written again is found too.
+- **Shared keys:** when the `X-Twilio-Webhooks-Signature-Settings` header is there, hookwhy uses the algorithm it names and tells you to use the shared key's secret.
+- **Saved requests:** with `--capture`, the address is worked out from the saved `X-Forwarded-Host`, `X-Forwarded-Proto` and `Host` headers, and the output says which one it used. `--url` overrides it.
+- **The printed code** reads the public start of your address from `PUBLIC_ORIGIN`, such as `https://example.com`, because your app cannot always see it.
+
+Another sender that signs the address in front of the body works with `--scheme generic --template "{url}{body}"`.
+
 ### Check a sender that is not listed
 
 Describe the scheme with `--scheme generic`. In this example a made-up sender signs `{timestamp}.{body}` with HMAC-SHA512, writes it as base64 after `sha512=`, and sends the time in its own header. The body file has gained a newline, so the check fails:
@@ -489,9 +525,10 @@ Run `hookwhy --help` for the same list.
 | `--signature TEXT` | The signature header value, in place of `--header`. Add `--scheme`, because there is no header name to go by. |
 | `--timestamp TEXT` | The timestamp header value, in place of `--header`. For Stripe and Paddle, the timestamp your code used, if it is not the one in the signature header. |
 | `--id TEXT` | The message id header value, in place of `--header`. Standard Webhooks and Svix sign the id with the body. |
+| `--url URL` | The full address the sender called, with its query string. Needed for Twilio, which signs it. Worked out from the saved headers when you use `--capture`. |
 | `--computed TEXT` | The signature your own code calculated. |
-| `--scheme NAME` | `stripe`, `github`, `shopify`, `razorpay`, `slack`, `standardwebhooks`, `svix`, `paddle` or `generic`. Found from the headers when left out, except for `generic`. |
-| `--tolerance SECONDS` | Allowed age of the timestamp. The default is 300, except 5 for Paddle and no limit for generic. |
+| `--scheme NAME` | `stripe`, `github`, `shopify`, `razorpay`, `slack`, `standardwebhooks`, `svix`, `paddle`, `twilio` or `generic`. Found from the headers when left out, except for `generic`. |
+| `--tolerance SECONDS` | Allowed age of the timestamp. The default is 300, except 5 for Paddle and no limit for generic. The other schemes sign no timestamp. |
 | `--now SECONDS` | Check as if this were the current time, in Unix seconds. Useful for old requests. |
 | `--fix FRAMEWORK` | Also print working code. Takes the same names as `hookwhy fix --framework`. |
 | `--full` | Print all signed bytes. Long bodies are cut at 600 bytes otherwise. |
@@ -534,6 +571,7 @@ With `--json`, `status` is `valid`, `outside-tolerance`, `explained`, `unexplain
 | `--to URL` | Where to send the request. Redirects are not followed. |
 | `--resign` | Sign again with the current time. Needs a secret. |
 | `--scheme NAME` | For `--resign`, when the headers do not show the provider. |
+| `--url URL` | For `--resign` with Twilio: the address to sign, when it is not the one in `--to`. |
 | `--allow-remote` | Allow an address that is not on this computer. |
 | `--dir DIR` | Where the captures are. The default is `.hookwhy`. |
 
@@ -573,7 +611,7 @@ These apply wherever `--scheme generic` is used.
 | `--algorithm NAME` | `sha1`, `sha256`, `sha384` or `sha512` | `sha256` |
 | `--encoding NAME` | `hex` or `base64` | `hex` |
 | `--prefix TEXT` | Text in front of the digest, such as `sha256=` | none |
-| `--template TEXT` | What is signed. Must contain `{body}` once, and may contain `{timestamp}` and `{id}`. | `{body}` |
+| `--template TEXT` | What is signed. Must contain `{body}` once, and may contain `{timestamp}`, `{id}` and `{url}`. | `{body}` |
 | `--signature-header NAME` | The header that carries the signature | `X-Signature` |
 | `--timestamp-header NAME` | The header that carries the timestamp | none |
 | `--id-header NAME` | The header that carries the message id, for a template with `{id}` | none |
@@ -587,7 +625,7 @@ These apply wherever `--scheme generic` is used.
 | 0 | The signature matches | The two copies are the same | The server answered with a 2xx status |
 | 1 | It does not match, or the timestamp is outside the allowed window | The copies differ | The server gave another status |
 | 2 | Wrong usage, or a file that cannot be read | Wrong usage, or a file that cannot be read | Wrong usage, a refused address, or no connection |
-| 3 | Cannot check: the signature is missing or cannot be read | not used | not used |
+| 3 | Cannot check: the signature is missing or cannot be read, or the address is missing | not used | not used |
 
 `verify` exits with 1 when one of the other secrets signed the request, because the main secret did not. `list` and `fix` exit with 0, or 2 for wrong usage.
 
@@ -615,7 +653,7 @@ console.log(report.status); // "explained"
 console.log(report.explanation.causes[0].change); // "the trailing newline removed"
 ```
 
-`explain` takes the same inputs as `verify`: `scheme`, `secret`, `otherSecrets`, `body`, `headers`, `signature`, `timestamp`, `id`, `computed`, `now`, `toleranceSeconds`, and `generic` with the settings above. `compare(sent, received)` is the body comparison; it takes two `Uint8Array` values and needs no secret. `snippet`, `sign`, `detectScheme` and `resolveScheme` are exported as well. This is version 0.1, so names may still change. Use it in tests and debugging tools, not to accept requests in production.
+`explain` takes the same inputs as `verify`: `scheme`, `secret`, `otherSecrets`, `body`, `headers`, `signature`, `timestamp`, `id`, `url`, `computed`, `now`, `toleranceSeconds`, and `generic` with the settings above. `compare(sent, received)` is the body comparison; it takes two `Uint8Array` values and needs no secret. `snippet`, `sign`, `detectScheme`, `resolveScheme`, `schemeFor` and `guessUrl` are exported as well. This is version 0.1, so names may still change. Use it in tests and debugging tools, not to accept requests in production.
 
 ## Supported schemes
 
@@ -629,9 +667,12 @@ console.log(report.explanation.causes[0].change); // "the trailing newline remov
 | Standard Webhooks | `Webhook-Signature`, with `Webhook-Id` and `Webhook-Timestamp` | `{id}.{timestamp}.{body}` | base64, after `v1,` | [Specification](https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md), [GitLab](https://docs.gitlab.com/user/project/integrations/webhooks/) |
 | Svix | `Svix-Signature`, with `Svix-Id` and `Svix-Timestamp` | `{id}.{timestamp}.{body}` | base64, after `v1,` | [Svix](https://docs.svix.com/receiving/verifying-payloads/how-manual) |
 | Paddle | `Paddle-Signature` | `{timestamp}:{body}` | hex, after `h1=` | [Paddle](https://developer.paddle.com/webhooks/signature-verification) |
+| Twilio | `X-Twilio-Signature` | `{url}{params}` | base64 | [Twilio](https://www.twilio.com/docs/usage/webhooks/webhooks-security) |
 | Generic | you choose | you choose | hex or base64 | HMAC with SHA-1, 256, 384 or 512 |
 
-All of the named providers use HMAC-SHA256.
+The named providers use HMAC-SHA256, except Twilio, which uses HMAC-SHA1 unless a shared key is set to SHA-256.
+
+For Twilio, `{url}` is the full address and `{params}` the form fields: sorted by name, each name followed by its value, with nothing in between. For a JSON body, `{params}` is empty and the address carries the hash of the body.
 
 Standard Webhooks and Svix do not use the text of the secret as the key. The key is the secret with `whsec_` removed and the rest decoded from base64. Their header can hold several entries separated by spaces; hookwhy checks every `v1` entry. Use `standardwebhooks` for any sender that follows that specification, including a GitLab webhook that has a signing token.
 
@@ -639,6 +680,7 @@ Standard Webhooks and Svix do not use the text of the secret as the key. The key
 
 - **Body:** JSON parsed and written again (spacing, indentation, escapes, sorted keys), newlines added, lost or converted, character set changes, a byte order mark, base64 or double-encoded bodies, form fields encoded again, an empty body, `[object Object]`.
 - **Secret:** extra or missing whitespace, quotes, a variable name left in front, the `whsec_` prefix added or removed, decoding that should not happen, a base64 secret used as text where the decoded bytes are the key, an empty or `undefined` secret, and another secret that you also gave, such as the one from before a change.
+- **Address:** http and https mixed up, another host from the request headers, a port added or removed, a slash at the end, a lost query string, a missing `bodySHA256`. For Twilio also form fields that are not sorted, repeated, trimmed or left out.
 - **Signature:** hex and base64 mixed up, upper-case hex, a missing or extra prefix, the old GitHub SHA-1 header, Stripe's `v0` value, another hash algorithm.
 - **Timestamp and message:** expired or in the future, milliseconds, your own clock (up to five minutes off), a time taken from the body, a missing timestamp or separator, a message id left out.
 
@@ -652,7 +694,7 @@ It looks for one cause first, then two together. How the signature is written an
 - When two changes give the same bytes, it shows one and lists the other.
 - For bodies over 1 MB it looks for one cause only.
 - Schemes that use public keys, such as Discord or PayPal, are not supported. That includes the `v2a` entries of Standard Webhooks; hookwhy says so when a header has only those.
-- Twilio is not supported. It signs the full address and the sorted form fields, not the body bytes, so it needs other inputs and other causes.
+- For Twilio it cannot guess a different path, or a host name that is not in the request headers. Twilio signs the address of a JSON request and not the body, so without `bodySHA256` in the address nothing shows whether the body was changed; hookwhy says so.
 - GitLab's older secret token (`X-Gitlab-Token`) is a plain value, not a signature, so there is nothing to explain. hookwhy says so when it sees one.
 - `compare` lines the two copies up byte by byte. When they differ in more than 1,000 bytes (100 for copies over 200 KB together), it shows the whole stretch that differs as one block. It names a known change only when that change gives exactly the other copy.
 - Stripe may add `secret` and `payload` entries to its header. They are not signed, so hookwhy uses them as hints only.
@@ -662,7 +704,7 @@ It looks for one cause first, then two together. How the signature is written an
 
 - hookwhy does not talk to any provider. It has no accounts, keys or network calls of its own.
 - The signature rules come from each provider's public docs, linked in the table above. The tests use the examples those docs publish, where they exist.
-- Stripe, Shopify and Paddle publish no complete example with a secret, so their tests use signatures made locally in the way their docs describe. Svix is tested with the example in its docs, and Standard Webhooks with the example in the tests of its JavaScript library. Nothing has been checked against live deliveries from any provider, GitLab included.
+- Stripe, Shopify and Paddle publish no complete example with a secret, so their tests use signatures made locally in the way their docs describe. Svix is tested with the example in its docs, and Standard Webhooks with the example in the tests of its JavaScript library. Twilio is tested with the examples in the tests of its Node library. Nothing has been checked against live deliveries from any provider, GitLab included.
 - `replay --resign` and the examples on the web page sign requests locally with the secret you give. That is the same calculation the provider does, but it is not the provider signing.
 - The printed framework code is run inside the real frameworks in the tests. It is a starting point for your handler, not a maintained library.
 
@@ -682,9 +724,11 @@ These were chosen while building, each the cautious option. Any of them is easy 
 
 | Decision | What was chosen | Other options |
 | --- | --- | --- |
-| Which senders to add | Standard Webhooks (which also covers GitLab signing tokens), Svix and Paddle. | Twilio was left out: it signs the address and form fields, so it needs its own inputs and causes. |
+| Which senders to add | Standard Webhooks (which also covers GitLab signing tokens), Svix, Paddle and Twilio. | Leave any of them out. |
+| The address of a saved Twilio request | Worked out from the saved headers, taking https when they do not say, and the output names the address it used. | Always ask for `--url`. |
+| The address for `replay --resign` with Twilio | The one in `--to`, because that is what your local app sees. `--url` changes it. | Keep the original address. |
 | Paddle's time window | 5 seconds, the limit Paddle's own libraries use. An older saved request reports "match, but too old" unless you pass `--tolerance` or `--now`. | 300 seconds, like the other senders. |
-| Names | Commands `compare` and `list`. Options `--sent-file`, `--received-file`, `--other-secret`, `--other-secret-env`, `--other-secret-file`, `--id`, `--id-header`. Scheme ids `standardwebhooks`, `svix`, `paddle`. | Any other names; they are in one place, `src/cli/main.ts` and `src/core/schemes.ts`. |
+| Names | Commands `compare` and `list`. Options `--sent-file`, `--received-file`, `--other-secret`, `--other-secret-env`, `--other-secret-file`, `--id`, `--id-header`, `--url`. Scheme ids `standardwebhooks`, `svix`, `paddle`, `twilio`. | Any other names; they are in one place, `src/cli/main.ts` and `src/core/schemes.ts`. |
 | Result when another secret signed the request | "NO MATCH as given" with the cause "Another secret signed this request", exit code 1, because the main secret is the one your code uses. | A match with exit code 0. |
 | When the other secrets are tried | Only after the main secret explains nothing. | Always, reporting every secret that fits. |
 | Exit codes of `compare` | 0 for the same, 1 for different, like `diff`. | Always 0. |
@@ -721,8 +765,8 @@ GitHub Actions installs them and runs everything on Node 22 and 24 for each push
 | `src/core/` | The search: schemes, the changes it tries, the report, the body comparison, the framework code. No runtime dependencies. |
 | `src/cli/` | The command line tool: options, the local listener, capture files, the list, replay. |
 | `web/` | Source of the web page. `npm run build:web` turns it into one file, `site/index.html`. |
-| `docs/` | The reference pages. Plain HTML and CSS, copied to `site/docs/` by the build. |
-| `scripts/` | `build-web.mjs` builds `site/`. `serve-site.mjs` serves it on 127.0.0.1 for `npm run serve`. |
+| `docs/` | The reference pages. Plain HTML and CSS, copied to `site/docs/` by the build. `docs/diagrams/` has the draw.io files. |
+| `scripts/` | `build-web.mjs` builds `site/`. `serve-site.mjs` serves it on 127.0.0.1 for `npm run serve`. `draw-diagrams.mjs` writes the diagrams. |
 | `test/` | Tests, run with Node's own test runner. |
 | `.github/workflows/ci.yml` | Runs the tests on each push, then publishes `site/` to GitHub Pages. |
 

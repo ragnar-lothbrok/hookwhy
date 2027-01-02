@@ -1,7 +1,7 @@
 import type { Algorithm } from "./hmac.js";
 
 export type Encoding = "hex" | "base64";
-export type SchemeId = "stripe" | "github" | "shopify" | "razorpay" | "slack" | "standardwebhooks" | "svix" | "paddle" | "generic";
+export type SchemeId = "stripe" | "github" | "shopify" | "razorpay" | "slack" | "standardwebhooks" | "svix" | "paddle" | "twilio" | "generic";
 
 /** How the signature header is laid out when it holds more than one digest. */
 export type HeaderLayout =
@@ -28,7 +28,10 @@ export interface Scheme {
   encoding: Encoding;
   /** Text in front of the digest, for example "sha256=". */
   prefix: string;
-  /** What is signed. {id}, {timestamp} and {body} are filled in with the exact bytes. */
+  /**
+   * What is signed. {id}, {timestamp}, {url} and {body} are filled in with the exact bytes.
+   * {params} stands for the form fields sorted by name, each name followed by its value.
+   */
   template: string;
   toleranceSeconds?: number;
   secretName: string;
@@ -166,6 +169,21 @@ export const SCHEMES: Record<SchemeId, Scheme> = {
     toleranceSeconds: 5,
     secretName: "the notification destination's secret key, which starts with pdl_ntfset_",
   },
+  twilio: {
+    id: "twilio",
+    name: "Twilio",
+    docs: [
+      { label: "Secure webhooks", url: "https://www.twilio.com/docs/usage/webhooks/webhooks-security" },
+      { label: "Webhook security", url: "https://www.twilio.com/docs/usage/security" },
+    ],
+    signatureHeader: "x-twilio-signature",
+    otherHeaders: [],
+    algorithm: "sha1",
+    encoding: "base64",
+    prefix: "",
+    template: "{url}{params}",
+    secretName: "the account's Auth Token, or the secret of the shared key when Twilio signs with one",
+  },
   generic: {
     id: "generic",
     name: "Generic HMAC",
@@ -202,6 +220,20 @@ export function resolveScheme(id: SchemeId, generic: GenericOptions = {}): Schem
   if (scheme.timestampHeader) scheme.timestampHeader = scheme.timestampHeader.toLowerCase();
   if (scheme.idHeader) scheme.idHeader = scheme.idHeader.toLowerCase();
   return scheme;
+}
+
+const SETTINGS = "x-twilio-webhooks-signature-settings";
+
+/**
+ * Twilio names the algorithm in a header when it signs with a shared key. Returns the
+ * scheme to use for these headers (names in lower case), and what the header said.
+ */
+export function schemeFor(scheme: Scheme, headers: Record<string, string>): { scheme: Scheme; settings: boolean; unknown?: string } {
+  const text = scheme.id === "twilio" ? headers[SETTINGS] : undefined;
+  if (!text) return { scheme, settings: false };
+  const named = /(?:^|,)\s*algorithm\s*=\s*([^,\s]+)/.exec(text)?.[1]?.toUpperCase();
+  if (named === "HMAC_SHA256") return { scheme: { ...scheme, algorithm: "sha256" }, settings: true };
+  return { scheme, settings: true, ...(named && named !== "HMAC_SHA1" ? { unknown: named } : {}) };
 }
 
 /** Picks a scheme from the header names, or undefined when none is recognised. */

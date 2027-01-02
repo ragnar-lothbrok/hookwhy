@@ -1,9 +1,10 @@
 import { type Bytes, concat, equal, firstDifference, toBase64, toHex } from "./bytes.js";
 import { Hmac, sha256 } from "./hmac.js";
+import { bodyHashIn, hashOf, isForm, withBodyHash } from "./address.js";
 import { adviceFor } from "./advice.js";
-import { type GenericOptions, resolveScheme, type Scheme, type SchemeId } from "./schemes.js";
+import { type GenericOptions, resolveScheme, type Scheme, schemeFor, type SchemeId } from "./schemes.js";
 import {
-  bodyVariants, type CauseId, type Change, decodedKey, type Direction, keyFor, type Message, messageVariants, readSignature, secretVariants, type Target, type Variant,
+  type Address, bodyVariants, type CauseId, type Change, decodedKey, type Direction, keyFor, type Message, messageVariants, paramVariants, readSignature, secretVariants, type Target, type Variant,
 } from "./variants.js";
 
 export interface VerifyInput {
@@ -18,6 +19,8 @@ export interface VerifyInput {
   timestamp?: string;
   /** The message id header value, for schemes that sign it. */
   id?: string;
+  /** The full address the sender called, for schemes that sign it. */
+  url?: string;
   /** Other secrets that may have signed the request, such as the one from before a change. Tried only when `secret` explains nothing. */
   otherSecrets?: string[];
   /** The signature your own code calculated, if you have it. */
@@ -74,26 +77,41 @@ interface Parsed {
   targets: Target[];
   timestamp?: string;
   id?: string;
+  address?: Address;
+  /** The body is JSON, so a scheme that signs form fields signs the address only. */
+  json?: boolean;
   bodyHint?: string;
   secretHint?: string;
   problem?: string;
 }
 
 export async function explain(input: VerifyInput): Promise<Report> {
-  const scheme = resolveScheme(input.scheme, input.generic);
+  let scheme = resolveScheme(input.scheme, input.generic);
   const now = input.now ?? Math.floor(Date.now() / 1000);
   const headers = Object.fromEntries(Object.entries(input.headers ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
   const report: Report = { status: "cannot-check", scheme, notes: [], remaining: [], tried: { combinations: 0, kinds: [] } };
+  const chosen = schemeFor(scheme, headers);
+  scheme = report.scheme = chosen.scheme;
+  if (chosen.settings) report.notes.push("The X-Twilio-Webhooks-Signature-Settings header says that a shared key signed this request. Use that key's secret, not the Auth Token.");
   const parsed = parse(scheme, input, headers);
+  if (chosen.unknown) parsed.problem = `The request says it was signed with ${chosen.unknown}. This tool knows HMAC_SHA1 and HMAC_SHA256 for Twilio.`;
+  const url = input.url?.trim() || undefined;
+  const needsUrl = scheme.template.includes("{url}");
+  if (needsUrl && !url) parsed.problem ??= `The address is missing. ${scheme.name} signs the full address it called, such as https://example.com/webhook?a=1, so it is needed to check the signature.`;
+  else if (needsUrl && !/^[a-z][a-z0-9+.-]*:\/\//i.test(url!)) parsed.problem ??= `This is not a full address: ${url}. It must start with https:// or http://.`;
+  const hosts = ["host", "x-forwarded-host", "x-original-host"].flatMap((name) => (headers[name] ? [{ name, value: headers[name]! }] : []));
+  parsed.json = scheme.template.includes("{params}") && !isForm(input.body, url ?? "", headers["content-type"]);
+  const noHash = parsed.json && url !== undefined && bodyHashIn(url) === undefined;
+  if (needsUrl && url) parsed.address = { url, hosts, ...(noHash ? { hashed: withBodyHash(url, await hashOf(input.body)) } : {}) };
   const timed = scheme.template.includes("{timestamp}");
   const needsId = scheme.template.includes("{id}");
 
   if (input.secret === "") report.notes.push("The secret is empty. Check that the environment variable is set where your code runs.");
   noteSecret(scheme, input.secret, report.notes);
 
-  if ((!timed || parsed.timestamp) && (!needsId || parsed.id)) {
-    const [message] = messageVariants(scheme, parsed.timestamp, input.body, undefined, parsed.id).standard;
-    const signedBytes = concat(message!.before, input.body, message!.after);
+  if ((!timed || parsed.timestamp) && (!needsId || parsed.id) && (!needsUrl || parsed.address)) {
+    const [message] = messageVariants(scheme, parsed.timestamp, input.body, undefined, parsed.id, parsed.address).standard;
+    const signedBytes = concat(message!.before, signedParts(scheme, input.body, "received", parsed)[0]!.value, message!.after);
     const digest = await new Hmac(keyFor(scheme, input.secret)).digest(scheme.algorithm, signedBytes);
     report.expected = { signedBytes, signature: scheme.prefix + (scheme.encoding === "hex" ? toHex(digest) : toBase64(digest)) };
   }
@@ -142,6 +160,10 @@ export async function explain(input: VerifyInput): Promise<Report> {
   }
 
   const found = await search(parsed.targets, "received");
+  // An address that had to get its hash from this body already proves the body.
+  const proven = noHash && found?.causes.some((c) => c.id === "address" && c.change.startsWith("the bodySHA256"));
+  if (found && parsed.json && noHash && !proven) report.notes.push("The address has no bodySHA256 part, and the signature covers the address only. So this says nothing about whether the body was changed.");
+  if (found && parsed.json && !(await checkBodyHash(report, found, input.body, url!, scheme))) return report;
   if (found) {
     report.explanation = found;
     report.status = found.causes.length ? "explained" : "valid";
@@ -246,6 +268,29 @@ function unreadable(raw: string, scheme: Scheme): string {
   return `This text (${raw.length} characters) cannot be read as a signature. It may be cut short or come from another header. ${scheme.name} should look like: ${wanted}`;
 }
 
+/** The part of the message that comes from the body: the body itself, or its form fields. */
+const signedParts = (scheme: Scheme, body: Bytes, direction: Direction, parsed: Parsed): Variant<Bytes>[] =>
+  scheme.template.includes("{params}") ? paramVariants(body, direction, parsed.json ?? false) : bodyVariants(body, direction);
+
+/**
+ * Twilio signs the address of a JSON request, and the address holds a hash of the body.
+ * So the body needs its own check. Adds a cause, or returns false when nothing explains the hash.
+ */
+async function checkBodyHash(report: Report, found: Explanation, body: Bytes, url: string, scheme: Scheme): Promise<boolean> {
+  const hash = bodyHashIn(url)?.toLowerCase();
+  if (hash === undefined) return true;
+  for (const v of bodyVariants(body, "received")) {
+    if ((await hashOf(v.value)) !== hash) continue;
+    found.causes.push(...v.changes.map((x) => toCause(x, v.also, "received", scheme)));
+    if (v.changes.length) Object.assign(found, { signedBody: v.value, bodyDiffersAt: firstDifference(v.value, body) });
+    return true;
+  }
+  report.status = "unexplained";
+  report.notes.push("The signature is right for the address, but the bodySHA256 value in the address is not the hash of this body, and no known change to the body gives it. So the secret and the address are right, and the body is not the one that was sent.");
+  report.remaining = ["A body changed in a way that cannot be undone, or a body from another delivery."];
+  return false;
+}
+
 interface Combination {
   secret: Variant<Bytes>;
   body: Variant<Bytes>;
@@ -257,8 +302,8 @@ async function find(
   scheme: Scheme, input: VerifyInput, secret: string, parsed: Parsed, targets: Target[], direction: Direction, report: Report,
 ): Promise<Explanation | undefined> {
   const secrets = secretVariants(secret, direction, scheme);
-  const bodies = bodyVariants(input.body, direction);
-  const { standard, window } = messageVariants(scheme, parsed.timestamp, input.body, input.timestamp?.trim(), parsed.id);
+  const bodies = signedParts(scheme, input.body, direction, parsed);
+  const { standard, window } = messageVariants(scheme, parsed.timestamp, input.body, input.timestamp?.trim(), parsed.id, parsed.address);
   const hmacs = new Map(secrets.map((s) => [s, new Hmac(s.value)]));
   const algorithms = [...new Set(targets.map((t) => t.algorithm))];
   const kinds = new Set(report.tried.kinds);
@@ -305,7 +350,8 @@ async function find(
         signedBody: c.body.value,
         secretChanged: c.secret.changes.length > 0,
         secretIndex: 0,
-        bodyDiffersAt: firstDifference(c.body.value, input.body),
+        // Form fields are not the body, so an offset between the two would mean nothing.
+        bodyDiffersAt: scheme.template.includes("{params}") ? undefined : firstDifference(c.body.value, input.body),
       };
     }
   }
@@ -323,6 +369,7 @@ function noteSecret(scheme: Scheme, secret: string, notes: string[]): void {
   if (scheme.id === "slack" && /^(xox[a-z]-|xapp-)/.test(s)) notes.push("The secret looks like a Slack token. Requests are signed with the app's signing secret.");
   if (scheme.id === "razorpay" && /^rzp_(test|live)_/.test(s)) notes.push("The secret looks like a Razorpay API key ID. Webhooks are signed with the webhook secret.");
   if (scheme.id === "paddle" && s && !s.startsWith("pdl_ntfset_")) notes.push("Paddle's secret keys for notification destinations start with pdl_ntfset_. This one does not.");
+  if (scheme.id === "twilio" && /^(AC|SK)[0-9a-f]{32}$/i.test(s)) notes.push("The secret looks like a Twilio SID, which is a name and not a secret. Requests are signed with the Auth Token or a shared key's secret.");
   if (scheme.secretKey === "base64" && s && !decodedKey(s))
     notes.push(`The secret cannot be decoded from base64. ${scheme.name} secrets are whsec_ followed by base64 text, and the decoded bytes are the key. The text of the secret was used as the key here.`);
 }
@@ -371,6 +418,7 @@ function remaining(scheme: Scheme, severalSecrets: boolean): string[] {
   if (scheme.id === "stripe") list.splice(1, 0, "The secret of another endpoint. The secret printed by stripe listen differs from the one in the Dashboard, and test and live endpoints differ too.");
   if (scheme.id === "shopify") list.splice(1, 0, "A recently rotated client secret. Shopify can keep signing with the old one for up to an hour.");
   if (scheme.id === "razorpay") list.splice(1, 0, "A retried delivery signed with the webhook secret you had before changing it.");
+  if (scheme.template.includes("{url}")) list.splice(1, 0, "A different address. Copy it exactly as it is set at the sender, with the query string. This tool tries http and https, the port, a slash at the end and the host names in the headers, but not another path.");
   if (scheme.id === "generic") list.splice(1, 0, "Different settings: algorithm, encoding, or the way the signed message is put together.");
   return list;
 }

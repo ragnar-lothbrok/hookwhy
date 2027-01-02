@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import {
-  compare, detectScheme, explain, FRAMEWORKS, type Framework, type GenericOptions, resolveScheme, SCHEMES, type Scheme, type SchemeId, sign, snippet, toBase64,
+  compare, detectScheme, explain, FRAMEWORKS, type Framework, type GenericOptions, guessUrl, resolveScheme, SCHEMES, type Scheme, schemeFor, type SchemeId, sign, snippet, toBase64,
 } from "../core/index.js";
 import { type Capture, headerMap, listCaptures, loadCapture } from "./capture.js";
 import { listen } from "./listen.js";
@@ -27,6 +27,8 @@ verify
   --signature TEXT       the signature header value, instead of --header
   --timestamp TEXT       the timestamp header value, or the one your code used
   --id TEXT              the message id header value, for schemes that sign it
+  --url URL              the full address the sender called, for schemes that
+                         sign it (Twilio); worked out from a capture if left out
   --computed TEXT        the signature your own code calculated
   --tolerance SECONDS    allowed age of the timestamp
   --now SECONDS          pretend this is the current time
@@ -56,6 +58,7 @@ list
 replay NAME
   --to URL               where to send it
   --resign               sign again with the current time (needs a secret)
+  --url URL              the address to sign, when it is not the one in --to
   --allow-remote         allow an address that is not on this computer
   --scheme NAME          for --resign, when the headers do not show it
   --dir DIR              where the captures are (default .hookwhy)
@@ -75,6 +78,7 @@ generic scheme
   --algorithm sha1|sha256|sha384|sha512   --encoding hex|base64
   --prefix TEXT          text before the digest, such as sha256=
   --template TEXT        what is signed, such as "{timestamp}.{body}"
+                         or "{url}{body}"
   --signature-header NAME   --timestamp-header NAME   --id-header NAME
 
 Exit code of verify
@@ -99,7 +103,7 @@ async function main(argv: string[]): Promise<number> {
       scheme: text, "body-file": text, capture: text, header: { type: "string", multiple: true, short: "H" }, signature: text, timestamp: text,
       computed: text, tolerance: text, now: text, fix: text, framework: text, full: flag, json: flag, port: text, dir: text, to: text, resign: flag,
       "allow-remote": flag, "secret-env": text, "secret-file": text, secret: text, algorithm: text, encoding: text, prefix: text, template: text,
-      "signature-header": text, "timestamp-header": text, "id-header": text, id: text, "sent-file": text, "received-file": text,
+      "signature-header": text, "timestamp-header": text, "id-header": text, id: text, url: text, "sent-file": text, "received-file": text,
       "other-secret": { type: "string", multiple: true }, "other-secret-env": { type: "string", multiple: true }, "other-secret-file": { type: "string", multiple: true }, help: { type: "boolean", short: "h" }, version: flag,
     },
   });
@@ -158,14 +162,18 @@ async function main(argv: string[]): Promise<number> {
     return secret;
   };
 
+  const signsUrl = (s: Scheme) => s.template.includes("{url}");
+
   if (command === "verify") {
     if ((o["body-file"] === undefined) === (o.capture === undefined)) throw new Usage("Add either --body-file or --capture.");
     let body: Uint8Array;
     let headers: Record<string, string> = {};
+    let path: string | undefined;
     if (o.capture !== undefined) {
       const capture = await loadCapture(dir, o.capture);
       body = Buffer.from(capture.bodyBase64, "base64");
       headers = headerMap(capture);
+      path = capture.path;
     } else {
       body = o["body-file"] === "-" ? await stdin() : await readFile(o["body-file"]!);
     }
@@ -175,16 +183,18 @@ async function main(argv: string[]): Promise<number> {
       headers[line.slice(0, at).trim().toLowerCase()] = line.slice(at + 1).trim();
     }
     const chosen = scheme(o.scheme ?? detectScheme(headers));
+    const guessed = o.url === undefined && path !== undefined && signsUrl(chosen) ? guessUrl(headers, path) : undefined;
     const framework = oneOf("--fix", o.fix, Object.keys(FRAMEWORKS) as Framework[]);
     const input = new Uint8Array(body);
     const others = await otherSecrets();
     const report = await explain({
-      scheme: chosen.id, secret: await needSecret(), otherSecrets: others.map((s) => s.value), body: input, headers, signature: o.signature, timestamp: o.timestamp, id: o.id,
+      scheme: chosen.id, secret: await needSecret(), otherSecrets: others.map((s) => s.value), body: input, headers, signature: o.signature, timestamp: o.timestamp, id: o.id, url: o.url ?? guessed,
       computed: o.computed,
       now: o.now === undefined ? undefined : whole("--now", o.now),
       toleranceSeconds: generic.toleranceSeconds, generic,
     });
-    const code = framework && snippet(chosen, framework);
+    if (guessed) report.notes.push(`The address was worked out from the saved headers: ${guessed}. If that is not what is set at the sender, give the right one with --url.`);
+    const code = framework && snippet(report.scheme, framework);
     if (o.json) {
       const bytes = (_: string, v: unknown) => (v instanceof Uint8Array ? { base64: toBase64(v) } : v);
       console.log(JSON.stringify({ ...report, scheme: chosen.id, ...(code ? { fix: code } : {}) }, bytes, 2));
@@ -243,7 +253,8 @@ async function main(argv: string[]): Promise<number> {
         const body = new Uint8Array(Buffer.from(capture.bodyBase64, "base64"));
         console.log(`${capture.receivedAt}  ${capture.method} ${capture.path}  ${body.length} bytes  ${capture.id}`);
         if (!check) return;
-        const report = await explain({ scheme: check.id, secret: secret!, body, headers: headerMap(capture), toleranceSeconds: generic.toleranceSeconds, generic });
+        const headers = headerMap(capture);
+        const report = await explain({ scheme: check.id, secret: secret!, body, headers, url: signsUrl(check) ? guessUrl(headers, capture.path) : undefined, toleranceSeconds: generic.toleranceSeconds, generic });
         console.log(report.status === "valid" ? "  signature matches" : printReport(report, body, false).replace(/^/gm, "  "));
       },
     });
@@ -266,10 +277,10 @@ async function main(argv: string[]): Promise<number> {
     const capture = await loadCapture(dir, name);
     let replaceHeaders: Record<string, string> | undefined;
     if (o.resign) {
-      const signer = scheme(o.scheme ?? detectScheme(headerMap(capture)));
+      const signer = schemeFor(scheme(o.scheme ?? detectScheme(headerMap(capture))), headerMap(capture)).scheme;
       // A signed message id stays the same when a sender tries again, so keep the one that arrived.
       const id = signer.idHeader ? headerMap(capture)[signer.idHeader] : undefined;
-      replaceHeaders = await sign(signer, await needSecret(), new Uint8Array(Buffer.from(capture.bodyBase64, "base64")), undefined, id);
+      replaceHeaders = await sign(signer, await needSecret(), new Uint8Array(Buffer.from(capture.bodyBase64, "base64")), undefined, id, o.url ?? o.to);
     }
     const result = await replay(capture, o.to, { allowRemote: o["allow-remote"] ?? false, replaceHeaders });
     console.log(`${capture.id} -> ${o.to}: HTTP ${result.status}`);

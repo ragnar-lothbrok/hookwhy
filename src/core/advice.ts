@@ -53,7 +53,7 @@ export function adviceFor(id: CauseId, direction: Direction, scheme: Scheme): Ad
       return {
         title: "The form body was decoded or encoded again",
         meaning: pick("The sender signed the form text with different escaping, or signed the whole form rather than one field.", "Your code hashed a rebuilt form or a single field, not the form text that arrived."),
-        fix: `${RAW} For form posts, hash the whole body, including the field name.`,
+        fix: scheme.template.includes("{params}") ? "Use every form field as it arrived, including empty ones, and do not trim the values." : `${RAW} For form posts, hash the whole body, including the field name.`,
       };
     case "secret-whitespace":
       return {
@@ -148,7 +148,16 @@ export function adviceFor(id: CauseId, direction: Direction, scheme: Scheme): Ad
       return {
         title: "The signed message was put together differently",
         meaning: pick("The sender did not build the message the way the scheme describes.", "Your code did not build the message the way the scheme describes."),
-        fix: `Sign exactly this, with nothing added: ${scheme.template}`,
+        fix: `Sign exactly this, with nothing added: ${scheme.template}${scheme.template.includes("{params}") ? ". The fields are decoded, sorted by name, and written as each name followed by its value, with nothing in between" : ""}`,
+      };
+    case "address":
+      return {
+        title: "The address is not the one that was signed",
+        meaning: pick(
+          "The sender signed a different form of the address. Behind a proxy, load balancer or tunnel, your app often sees http, another host or another port.",
+          "Your code built the address differently from the one given here.",
+        ),
+        fix: `Use the address exactly as it is set at the sender, with its query string. Do not build it from the local request unless your framework trusts the proxy's X-Forwarded headers.${scheme.id === "twilio" ? " Twilio's own libraries accept the address with or without the port." : ""}`,
       };
     case "timestamp-expired":
       return {
